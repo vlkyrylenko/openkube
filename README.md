@@ -1,0 +1,162 @@
+# openkube
+
+OpenCode Kubernetes workspace controller — spin up remote OpenCode workspaces in Kubernetes.
+
+## Architecture
+
+The controller creates per-workspace resources in your cluster:
+
+- **Pod** — runs `opencode serve` with a git-cloned workspace
+- **Service** — ClusterIP service exposing port 4096
+- **HTTPRoute** — Gateway API route for external access via `<workspace-id>.<workspace-host>`
+
+Idle workspaces are automatically cleaned up after a configurable TTL (default 60 min).
+
+## Configuration
+
+Environment variables:
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `PORT` | `3000` | HTTP listen port |
+| `K8S_NAMESPACE` | `opencode-workspaces` | Namespace for workspace pods |
+| `WORKSPACE_HOST` | `workspaces.127.0.0.1.sslip.io` | Base domain for workspace URLs |
+| `WORKSPACE_TTL_MINUTES` | `60` | Auto-delete idle workspaces (0 to disable) |
+| `DEFAULT_IMAGE` | `ghcr.io/anomalyco/opencode:latest` | Default OpenCode image |
+| `GATEWAY_NAME` | `gateway` | Gateway API Gateway name |
+| `GATEWAY_NAMESPACE` | `gateway-system` | Gateway namespace |
+| `GATEWAY_SECTION` | `https` | Gateway listener section |
+| `DEFAULT_CPU` | `500m` | Default CPU request/limit per workspace |
+| `DEFAULT_MEMORY` | `512Mi` | Default memory request/limit per workspace |
+
+## API
+
+### GET /health
+
+Returns controller status and workspace host.
+
+### POST /workspaces
+
+Create a new workspace.
+
+```json
+{
+  "id": "wrk_abc123",
+  "name": "my-workspace",
+  "projectID": "proj_xyz",
+  "gitUrl": "https://github.com/user/repo",
+  "gitBranch": "main",
+  "env": {"FOO": "bar"}
+}
+```
+
+### GET /workspaces
+
+List all workspaces.
+
+### GET /workspaces/:id
+
+Get workspace status.
+
+### DELETE /workspaces/:id
+
+Delete a workspace.
+
+## OpenCode Plugin
+
+Use the `opencode-k8s-workspaces` npm plugin to create workspaces from OpenCode:
+
+```json
+{
+  "plugin": [
+    [
+      "opencode-k8s-workspaces",
+      {
+        "host": "https://opencode-controller.example.com"
+      }
+    ]
+  ]
+}
+```
+
+Then press `Ctrl+P`, type `warp`, and select **Kubernetes**.
+
+### Git Clone Credentials
+
+For private repositories, the plugin auto-detects HTTPS remotes and uses your git credential helper. If the credential helper is not available, set a clone token:
+
+```json
+{
+  "plugin": [
+    [
+      "opencode-k8s-workspaces",
+      {
+        "host": "https://opencode-controller.example.com",
+        "cloneToken": "{env:OPENCODE_K8S_GIT_CLONE_TOKEN}"
+      }
+    ]
+  ]
+}
+```
+
+Then set the environment variable:
+
+```bash
+export OPENCODE_K8S_GIT_CLONE_TOKEN=ghp_xxx
+```
+
+## Deployment
+
+### Prerequisites
+
+1. Create the `opencode-workspaces` namespace:
+   ```bash
+   kubectl create namespace opencode-workspaces
+   ```
+
+2. Ensure your Gateway API Gateway has a listener for `*.workspaces.example.com` (or adjust `WORKSPACE_HOST` accordingly).
+
+3. Ensure your wildcard TLS certificate covers `*.workspaces.example.com`.
+
+### Helm Values
+
+Key values to customize in `charts/opencode-k8s-controller/values.yaml`:
+
+- `config.workspaceHost` — base domain for workspace URLs (e.g., `workspaces.example.com`)
+- `config.gatewayName` — name of your Gateway API Gateway
+- `config.gatewayNamespace` — namespace of your Gateway
+- `config.gatewaySection` — listener section name for workspace hostnames
+- `image.repository` — controller image location
+- `image.tag` — controller image tag
+
+### DNS
+
+Create a wildcard DNS record pointing to your ingress/load balancer:
+
+```
+*.workspaces.example.com → <ingress IP>
+```
+
+### Git Clone Secret (Optional)
+
+If you need to clone private repositories, create a Kubernetes secret with your git token:
+
+```bash
+kubectl create secret generic git-clone-token \
+  --from-literal=token=ghp_xxx \
+  -n opencode-workspaces
+```
+
+Then pass it to workspaces via the `cloneToken` field in the API request or plugin config.
+
+## Development
+
+```bash
+go mod tidy
+go build -o controller ./cmd/controller
+./controller
+```
+
+## License
+
+MIT
