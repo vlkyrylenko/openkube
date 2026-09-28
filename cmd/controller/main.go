@@ -1,0 +1,129 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/signal"
+	"strconv"
+	"syscall"
+	"time"
+
+	"github.com/vlkyrylenko/openkube/internal/api"
+	"github.com/vlkyrylenko/openkube/internal/k8s"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/config"
+	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
+)
+
+func main() {
+	port := getEnv("PORT", "3000")
+	namespace := getEnv("K8S_NAMESPACE", "opencode-workspaces")
+	workspaceHost := getEnv("WORKSPACE_HOST", "workspaces.127.0.0.1.sslip.io")
+	ttlMinutes, _ := strconv.Atoi(getEnv("WORKSPACE_TTL_MINUTES", "60"))
+	defaultImage := getEnv("DEFAULT_IMAGE", "ghcr.io/anomalyco/opencode:latest")
+	gatewayName := getEnv("GATEWAY_NAME", "gateway")
+	gatewayNamespace := getEnv("GATEWAY_NAMESPACE", "gateway-system")
+	gatewaySection := getEnv("GATEWAY_SECTION", "https")
+	defaultCPU := getEnv("DEFAULT_CPU", "500m")
+	defaultMemory := getEnv("DEFAULT_MEMORY", "512Mi")
+
+	cfg := k8s.Config{
+		Namespace:        namespace,
+		WorkspaceHost:    workspaceHost,
+		TTLMinutes:       ttlMinutes,
+		Image:            defaultImage,
+		GatewayName:      gatewayName,
+		GatewayNamespace: gatewayNamespace,
+		GatewaySection:   gatewaySection,
+		DefaultCPU:       defaultCPU,
+		DefaultMemory:    defaultMemory,
+	}
+
+	restCfg, err := config.GetConfig()
+	if err != nil {
+		slog.Error("failed to get kubernetes config", "error", err)
+		os.Exit(1)
+	}
+
+	scheme := runtime.NewScheme()
+	corev1.AddToScheme(scheme)
+	gatewayv1.Install(scheme)
+
+	c, err := client.New(restCfg, client.Options{Scheme: scheme})
+	if err != nil {
+		slog.Error("failed to create kubernetes client", "error", err)
+		os.Exit(1)
+	}
+
+	mgr := k8s.NewManager(c, cfg)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	if err := mgr.EnsureNamespace(ctx); err != nil {
+		slog.Error("failed to ensure namespace", "error", err)
+		os.Exit(1)
+	}
+
+	if ttlMinutes > 0 {
+		interval := time.Duration(max(1, ttlMinutes/10)) * time.Minute
+		go func() {
+			ticker := time.NewTicker(interval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					deleted, err := mgr.CleanupExpired(ctx)
+					if err != nil {
+						slog.Error("cleanup failed", "error", err)
+						continue
+					}
+					if deleted > 0 {
+						slog.Info("cleaned up expired workspaces", "count", deleted)
+					}
+				}
+			}
+		}()
+		slog.Info("cleanup goroutine started", "interval", interval)
+	}
+
+	server := api.NewServer(mgr, cfg, ":"+port)
+
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+
+	go func() {
+		<-sigCh
+		slog.Info("shutdown signal received")
+		cancel()
+		if err := server.Shutdown(context.Background()); err != nil {
+			slog.Error("server shutdown error", "error", err)
+		}
+	}()
+
+	slog.Info("controller starting",
+		"port", port,
+		"namespace", namespace,
+		"workspaceHost", workspaceHost,
+		"ttlMinutes", ttlMinutes,
+		"gateway", fmt.Sprintf("%s/%s", gatewayNamespace, gatewayName),
+	)
+
+	if err := server.ListenAndServe(); err != nil && err.Error() != "http: Server closed" {
+		slog.Error("server error", "error", err)
+		os.Exit(1)
+	}
+}
+
+func getEnv(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}
