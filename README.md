@@ -1,5 +1,7 @@
 # openkube
 
+[![Build and Push Controller](https://github.com/vlkyrylenko/openkube/actions/workflows/build.yml/badge.svg)](https://github.com/vlkyrylenko/openkube/actions/workflows/build.yml)
+
 OpenCode Kubernetes workspace controller — spin up remote OpenCode workspaces in Kubernetes.
 
 ## Architecture
