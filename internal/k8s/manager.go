@@ -1,0 +1,625 @@
+package k8s
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"regexp"
+	"strings"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/intstr"
+	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+)
+
+const (
+	labelManagedBy      = "app.kubernetes.io/managed-by"
+	labelWorkspaceID    = "opencode.ai/workspace-id"
+	annotationExpiresAt = "opencode.ai/expires-at"
+	annotationCreatedAt = "opencode.ai/created-at"
+	managerValue        = "opencode-k8s-controller"
+)
+
+var nonDNS = regexp.MustCompile(`[^a-z0-9\-.]`)
+
+// Config holds controller configuration.
+type Config struct {
+	Namespace        string
+	WorkspaceHost    string
+	TTLMinutes       int
+	Image            string
+	GatewayName      string
+	GatewayNamespace string
+	GatewaySection   string
+	DefaultCPU       string
+	DefaultMemory    string
+}
+
+// Manager handles workspace lifecycle operations.
+type Manager struct {
+	client client.Client
+	cfg    Config
+}
+
+// NewManager creates a new workspace manager.
+func NewManager(c client.Client, cfg Config) *Manager {
+	if cfg.Namespace == "" {
+		cfg.Namespace = "opencode-workspaces"
+	}
+	if cfg.DefaultCPU == "" {
+		cfg.DefaultCPU = "500m"
+	}
+	if cfg.DefaultMemory == "" {
+		cfg.DefaultMemory = "512Mi"
+	}
+	if cfg.GatewaySection == "" {
+		cfg.GatewaySection = "https"
+	}
+	return &Manager{client: c, cfg: cfg}
+}
+
+// EnsureNamespace creates the workspace namespace if it does not exist.
+func (m *Manager) EnsureNamespace(ctx context.Context) error {
+	ns := &corev1.Namespace{}
+	err := m.client.Get(ctx, types.NamespacedName{Name: m.cfg.Namespace}, ns)
+	if err == nil {
+		return nil
+	}
+	if !errors.IsNotFound(err) {
+		return fmt.Errorf("get namespace: %w", err)
+	}
+	ns = &corev1.Namespace{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: m.cfg.Namespace,
+		},
+	}
+	return m.client.Create(ctx, ns)
+}
+
+func (m *Manager) labels(id string) map[string]string {
+	return map[string]string{
+		labelManagedBy:   managerValue,
+		labelWorkspaceID: id,
+	}
+}
+
+func (m *Manager) expiresAt() string {
+	if m.cfg.TTLMinutes == 0 {
+		return ""
+	}
+	return time.Now().Add(time.Duration(m.cfg.TTLMinutes) * time.Minute).UTC().Format(time.RFC3339)
+}
+
+// SanitizeName converts an ID to a valid Kubernetes name.
+func SanitizeName(id string) string {
+	s := strings.ToLower(id)
+	s = nonDNS.ReplaceAllString(s, "-")
+	s = strings.Trim(s, "-")
+	s = strings.ReplaceAll(s, "..", ".")
+	for strings.Contains(s, "--") {
+		s = strings.ReplaceAll(s, "--", "-")
+	}
+	if s == "" {
+		s = "ws"
+	}
+	return s
+}
+
+// CreateWorkspaceInput is the internal input for CreateWorkspace.
+type CreateWorkspaceInput struct {
+	ID             string
+	Name           string
+	ProjectID      string
+	Env            map[string]string
+	Image          string
+	GitURL         string
+	GitBranch      string
+	CloneToken     string
+	LocalDirectory string
+	Annotations    map[string]string
+	Resources      *ResourceInput
+}
+
+// ResourceInput holds per-workspace resource overrides.
+type ResourceInput struct {
+	CPU    string
+	Memory string
+}
+
+// CreateWorkspace creates a pod, service, and HTTPRoute for a workspace.
+func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput) error {
+	name := SanitizeName(req.ID)
+	image := req.Image
+	if image == "" {
+		image = m.cfg.Image
+	}
+	if image == "" {
+		image = "ghcr.io/anomalyco/opencode:latest"
+	}
+
+	labels := m.labels(req.ID)
+	annotations := map[string]string{
+		annotationCreatedAt: time.Now().UTC().Format(time.RFC3339),
+	}
+	if exp := m.expiresAt(); exp != "" {
+		annotations[annotationExpiresAt] = exp
+	}
+	for k, v := range req.Annotations {
+		annotations[k] = v
+	}
+
+	envVars := []corev1.EnvVar{
+		{Name: "PROJECT_ID", Value: req.ProjectID},
+		{Name: "OPENCODE_WORKSPACE_NAME", Value: req.Name},
+	}
+	for k, v := range req.Env {
+		envVars = append(envVars, corev1.EnvVar{Name: k, Value: v})
+	}
+
+	cpuReq, _ := resource.ParseQuantity(m.cfg.DefaultCPU)
+	memReq, _ := resource.ParseQuantity(m.cfg.DefaultMemory)
+	if req.Resources != nil {
+		if req.Resources.CPU != "" {
+			cpuReq, _ = resource.ParseQuantity(req.Resources.CPU)
+		}
+		if req.Resources.Memory != "" {
+			memReq, _ = resource.ParseQuantity(req.Resources.Memory)
+		}
+	}
+
+	initContainers := []corev1.Container{}
+
+	if req.GitURL != "" {
+		cloneURL := req.GitURL
+		if req.CloneToken != "" {
+			parts := strings.SplitN(cloneURL, "://", 2)
+			if len(parts) == 2 {
+				cloneURL = fmt.Sprintf("%s://git:%s@%s", parts[0], req.CloneToken, parts[1])
+			}
+		}
+		cloneCmd := fmt.Sprintf(`git clone "%s" .`, cloneURL)
+		if req.GitBranch != "" {
+			cloneCmd = fmt.Sprintf(`git clone --branch "%s" --single-branch "%s" .`, req.GitBranch, cloneURL)
+		}
+		initContainers = append(initContainers, corev1.Container{
+			Name:         "git-clone",
+			Image:        "alpine/git:latest",
+			Command:      []string{"sh", "-c"},
+			Args:         []string{cloneCmd},
+			WorkingDir:   "/workspace",
+			Env:          []corev1.EnvVar{{Name: "GIT_TERMINAL_PROMPT", Value: "0"}},
+			VolumeMounts: []corev1.VolumeMount{{Name: "workspace", MountPath: "/workspace"}},
+		})
+	}
+
+	initWorkspaceCmd := fmt.Sprintf("mkdir -p /workspace/.git && echo '%s' > /workspace/.git/opencode", req.ProjectID)
+	if req.LocalDirectory != "" {
+		initWorkspaceCmd += fmt.Sprintf(" && mkdir -p \"$(dirname '%s')\" && ln -sfn /workspace '%s'",
+			req.LocalDirectory, req.LocalDirectory)
+	}
+	initContainers = append(initContainers, corev1.Container{
+		Name:         "init-workspace",
+		Image:        image,
+		Command:      []string{"sh", "-c"},
+		Args:         []string{initWorkspaceCmd},
+		VolumeMounts: []corev1.VolumeMount{{Name: "workspace", MountPath: "/workspace"}},
+	})
+
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        name,
+			Namespace:   m.cfg.Namespace,
+			Labels:      labels,
+			Annotations: annotations,
+		},
+		Spec: corev1.PodSpec{
+			RestartPolicy:  corev1.RestartPolicyAlways,
+			InitContainers: initContainers,
+			Containers: []corev1.Container{
+				{
+					Name:       "opencode",
+					Image:      image,
+					Command:    []string{"sh", "-c"},
+					Args:       []string{"apk add --no-cache git && opencode serve --hostname 0.0.0.0 --log-level DEBUG --print-logs"},
+					WorkingDir: "/workspace",
+					Env:        envVars,
+					Ports: []corev1.ContainerPort{
+						{ContainerPort: 4096, Name: "http"},
+					},
+					ReadinessProbe: &corev1.Probe{
+						ProbeHandler: corev1.ProbeHandler{
+							HTTPGet: &corev1.HTTPGetAction{
+								Path: "/global/health",
+								Port: intstr.FromInt(4096),
+							},
+						},
+						InitialDelaySeconds: 3,
+						PeriodSeconds:       2,
+						FailureThreshold:    3,
+					},
+					Resources: corev1.ResourceRequirements{
+						Requests: corev1.ResourceList{
+							corev1.ResourceCPU:    cpuReq,
+							corev1.ResourceMemory: memReq,
+						},
+						Limits: corev1.ResourceList{
+							corev1.ResourceCPU:    cpuReq,
+							corev1.ResourceMemory: memReq,
+						},
+					},
+					VolumeMounts: []corev1.VolumeMount{
+						{Name: "workspace", MountPath: "/workspace"},
+					},
+				},
+			},
+			Volumes: []corev1.Volume{
+				{Name: "workspace", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+			},
+		},
+	}
+
+	svc := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        name,
+			Namespace:   m.cfg.Namespace,
+			Labels:      labels,
+			Annotations: annotations,
+		},
+		Spec: corev1.ServiceSpec{
+			Selector: labels,
+			Ports: []corev1.ServicePort{
+				{Port: 4096, TargetPort: intstr.FromInt(4096), Name: "http"},
+			},
+		},
+	}
+
+	hostname := fmt.Sprintf("%s.%s", name, m.cfg.WorkspaceHost)
+	gwName := m.cfg.GatewayName
+	gwNs := m.cfg.GatewayNamespace
+	if gwNs == "" {
+		gwNs = m.cfg.Namespace
+	}
+	sectionName := gatewayv1.SectionName(m.cfg.GatewaySection)
+
+	httpRoute := &gatewayv1.HTTPRoute{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        name,
+			Namespace:   m.cfg.Namespace,
+			Labels:      labels,
+			Annotations: annotations,
+		},
+		Spec: gatewayv1.HTTPRouteSpec{
+			CommonRouteSpec: gatewayv1.CommonRouteSpec{
+				ParentRefs: []gatewayv1.ParentReference{
+					{
+						Name:        gatewayv1.ObjectName(gwName),
+						Namespace:   ptrTo(gatewayv1.Namespace(gwNs)),
+						SectionName: &sectionName,
+					},
+				},
+			},
+			Hostnames: []gatewayv1.Hostname{
+				gatewayv1.Hostname(hostname),
+			},
+			Rules: []gatewayv1.HTTPRouteRule{
+				{
+					BackendRefs: []gatewayv1.HTTPBackendRef{
+						{
+							BackendRef: gatewayv1.BackendRef{
+								BackendObjectReference: gatewayv1.BackendObjectReference{
+									Name: gatewayv1.ObjectName(name),
+									Port: ptrTo(gatewayv1.PortNumber(4096)),
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	created := []string{}
+	cleanup := func() {
+		for i := len(created) - 1; i >= 0; i-- {
+			switch created[i] {
+			case "HTTPRoute":
+				_ = m.client.Delete(ctx, httpRoute)
+			case "Service":
+				_ = m.client.Delete(ctx, svc)
+			case "Pod":
+				_ = m.client.Delete(ctx, pod)
+			}
+		}
+	}
+
+	if err := m.client.Create(ctx, pod); err != nil {
+		return fmt.Errorf("create pod: %w", err)
+	}
+	created = append(created, "Pod")
+
+	if err := m.client.Create(ctx, svc); err != nil {
+		cleanup()
+		return fmt.Errorf("create service: %w", err)
+	}
+	created = append(created, "Service")
+
+	if err := m.client.Create(ctx, httpRoute); err != nil {
+		cleanup()
+		return fmt.Errorf("create httproute: %w", err)
+	}
+	created = append(created, "HTTPRoute")
+
+	slog.Info("workspace created", "id", req.ID, "name", name, "hostname", hostname)
+	return nil
+}
+
+// DeleteWorkspace removes the pod, service, and HTTPRoute for a workspace.
+func (m *Manager) DeleteWorkspace(ctx context.Context, id string) error {
+	name := SanitizeName(id)
+
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: m.cfg.Namespace},
+	}
+	svc := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: m.cfg.Namespace},
+	}
+	route := &gatewayv1.HTTPRoute{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: m.cfg.Namespace},
+	}
+
+	errs := []error{}
+	if err := m.client.Delete(ctx, route); err != nil && !errors.IsNotFound(err) {
+		errs = append(errs, fmt.Errorf("delete httproute: %w", err))
+	}
+	if err := m.client.Delete(ctx, svc); err != nil && !errors.IsNotFound(err) {
+		errs = append(errs, fmt.Errorf("delete service: %w", err))
+	}
+	if err := m.client.Delete(ctx, pod); err != nil && !errors.IsNotFound(err) {
+		errs = append(errs, fmt.Errorf("delete pod: %w", err))
+	}
+
+	if len(errs) > 0 {
+		return fmt.Errorf("delete workspace %s: %v", id, errs)
+	}
+	slog.Info("workspace deleted", "id", id, "name", name)
+	return nil
+}
+
+// WorkspaceState is the internal representation of a workspace.
+type WorkspaceState struct {
+	ID            string
+	Name          string
+	ProjectID     string
+	Status        string
+	URL           *string
+	FailureReason *string
+	CreatedAt     time.Time
+}
+
+// GetWorkspace returns the current state of a workspace.
+func (m *Manager) GetWorkspace(ctx context.Context, id string) (*WorkspaceState, error) {
+	name := SanitizeName(id)
+	pod := &corev1.Pod{}
+	err := m.client.Get(ctx, types.NamespacedName{Name: name, Namespace: m.cfg.Namespace}, pod)
+	if err != nil {
+		if errors.IsNotFound(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("get pod: %w", err)
+	}
+
+	status := podStatus(pod)
+	var url *string
+	if status == "running" {
+		u := fmt.Sprintf("https://%s.%s", name, m.cfg.WorkspaceHost)
+		url = &u
+	}
+
+	var failureReason *string
+	if status == "failed" {
+		reason := readFailureReason(pod)
+		if reason != "" {
+			failureReason = &reason
+		}
+	}
+
+	if m.cfg.TTLMinutes > 0 && status == "running" {
+		go m.bumpExpiry(context.Background(), name)
+	}
+
+	createdAt := pod.CreationTimestamp.Time
+	if ann := pod.Annotations[annotationCreatedAt]; ann != "" {
+		if t, err := time.Parse(time.RFC3339, ann); err == nil {
+			createdAt = t
+		}
+	}
+
+	return &WorkspaceState{
+		ID:            id,
+		Name:          pod.Labels["opencode.ai/workspace-name"],
+		ProjectID:     pod.Labels["opencode.ai/project-id"],
+		Status:        status,
+		URL:           url,
+		FailureReason: failureReason,
+		CreatedAt:     createdAt,
+	}, nil
+}
+
+// ListWorkspaces returns all managed workspaces.
+func (m *Manager) ListWorkspaces(ctx context.Context) ([]WorkspaceState, error) {
+	podList := &corev1.PodList{}
+	err := m.client.List(ctx, podList,
+		client.InNamespace(m.cfg.Namespace),
+		client.MatchingLabels{labelManagedBy: managerValue},
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list pods: %w", err)
+	}
+
+	result := make([]WorkspaceState, 0, len(podList.Items))
+	for i := range podList.Items {
+		pod := &podList.Items[i]
+		name := pod.Name
+		id := pod.Labels[labelWorkspaceID]
+		if id == "" {
+			id = name
+		}
+		status := podStatus(pod)
+		var url *string
+		if status == "running" {
+			u := fmt.Sprintf("https://%s.%s", name, m.cfg.WorkspaceHost)
+			url = &u
+		}
+		var failureReason *string
+		if status == "failed" {
+			reason := readFailureReason(pod)
+			if reason != "" {
+				failureReason = &reason
+			}
+		}
+		createdAt := pod.CreationTimestamp.Time
+
+		result = append(result, WorkspaceState{
+			ID:            id,
+			Name:          pod.Labels["opencode.ai/workspace-name"],
+			ProjectID:     pod.Labels["opencode.ai/project-id"],
+			Status:        status,
+			URL:           url,
+			FailureReason: failureReason,
+			CreatedAt:     createdAt,
+		})
+	}
+	return result, nil
+}
+
+// CleanupExpired deletes workspaces past their TTL.
+func (m *Manager) CleanupExpired(ctx context.Context) (int, error) {
+	if m.cfg.TTLMinutes == 0 {
+		return 0, nil
+	}
+
+	podList := &corev1.PodList{}
+	err := m.client.List(ctx, podList,
+		client.InNamespace(m.cfg.Namespace),
+		client.MatchingLabels{labelManagedBy: managerValue},
+	)
+	if err != nil {
+		return 0, fmt.Errorf("list pods: %w", err)
+	}
+
+	now := time.Now()
+	deleted := 0
+	for i := range podList.Items {
+		pod := &podList.Items[i]
+		expiresAt := pod.Annotations[annotationExpiresAt]
+		if expiresAt == "" {
+			continue
+		}
+		expTime, err := time.Parse(time.RFC3339, expiresAt)
+		if err != nil {
+			continue
+		}
+		if expTime.Before(now) {
+			id := pod.Labels[labelWorkspaceID]
+			if err := m.DeleteWorkspace(ctx, id); err != nil {
+				slog.Error("failed to clean up expired workspace", "id", id, "error", err)
+				continue
+			}
+			deleted++
+		}
+	}
+	return deleted, nil
+}
+
+func (m *Manager) bumpExpiry(ctx context.Context, name string) {
+	exp := m.expiresAt()
+	if exp == "" {
+		return
+	}
+	pod := &corev1.Pod{}
+	err := m.client.Get(ctx, types.NamespacedName{Name: name, Namespace: m.cfg.Namespace}, pod)
+	if err != nil {
+		return
+	}
+	if pod.Annotations == nil {
+		pod.Annotations = map[string]string{}
+	}
+	pod.Annotations[annotationExpiresAt] = exp
+	if err := m.client.Update(ctx, pod); err != nil {
+		slog.Warn("failed to bump expiry", "name", name, "error", err)
+	}
+}
+
+func podStatus(pod *corev1.Pod) string {
+	phase := pod.Status.Phase
+	if phase == "" {
+		return "pending"
+	}
+	if phase == corev1.PodPending {
+		for _, cs := range pod.Status.InitContainerStatuses {
+			if cs.State.Terminated != nil && cs.State.Terminated.ExitCode != 0 {
+				return "failed"
+			}
+		}
+		return "pending"
+	}
+	if phase == corev1.PodRunning {
+		for _, cs := range pod.Status.ContainerStatuses {
+			if !cs.Ready {
+				return "pending"
+			}
+		}
+		return "running"
+	}
+	if phase == corev1.PodFailed {
+		return "failed"
+	}
+	if phase == corev1.PodSucceeded {
+		return "terminated"
+	}
+	return "pending"
+}
+
+func readFailureReason(pod *corev1.Pod) string {
+	for _, cs := range pod.Status.InitContainerStatuses {
+		if cs.State.Terminated != nil && cs.State.Terminated.ExitCode != 0 {
+			t := cs.State.Terminated
+			if t.Message != "" {
+				return t.Message
+			}
+			if t.Reason != "" {
+				return t.Reason
+			}
+			return fmt.Sprintf("init container %q failed with exit code %d", cs.Name, t.ExitCode)
+		}
+	}
+	for _, cs := range pod.Status.ContainerStatuses {
+		if cs.State.Terminated != nil && cs.State.Terminated.ExitCode != 0 {
+			t := cs.State.Terminated
+			if t.Message != "" {
+				return t.Message
+			}
+			if t.Reason != "" {
+				return t.Reason
+			}
+			return fmt.Sprintf("container %q failed with exit code %d", cs.Name, t.ExitCode)
+		}
+		if cs.State.Waiting != nil && cs.State.Waiting.Reason == "CrashLoopBackOff" {
+			if cs.State.Waiting.Message != "" {
+				return cs.State.Waiting.Message
+			}
+			return "container is crash-looping"
+		}
+	}
+	return ""
+}
+
+func ptrTo[T any](v T) *T {
+	return &v
+}
