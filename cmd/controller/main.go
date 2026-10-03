@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -34,6 +35,7 @@ func main() {
 	s3Region := getEnv("S3_REGION", "ca-central-1")
 	s3SecretName := getEnv("S3_SECRET_NAME", "")
 	s3BackupInterval, _ := strconv.Atoi(getEnv("S3_BACKUP_INTERVAL", "300"))
+	imagePullSecrets := getEnvList("IMAGE_PULL_SECRETS")
 
 	cfg := k8s.Config{
 		Namespace:        namespace,
@@ -49,6 +51,7 @@ func main() {
 		S3Region:         s3Region,
 		S3SecretName:     s3SecretName,
 		S3BackupInterval: s3BackupInterval,
+		ImagePullSecrets: imagePullSecrets,
 	}
 
 	restCfg, err := config.GetConfig()
@@ -134,4 +137,20 @@ func getEnv(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func getEnvList(key string) []string {
+	v := os.Getenv(key)
+	if v == "" {
+		return nil
+	}
+	parts := strings.Split(v, ",")
+	result := make([]string, 0, len(parts))
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			result = append(result, p)
+		}
+	}
+	return result
 }
