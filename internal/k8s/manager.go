@@ -162,6 +162,10 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 	envVars := []corev1.EnvVar{
 		{Name: "PROJECT_ID", Value: req.ProjectID},
 		{Name: "OPENCODE_WORKSPACE_NAME", Value: req.Name},
+		{Name: "XDG_DATA_HOME", Value: "/data"},
+		{Name: "XDG_CONFIG_HOME", Value: "/data"},
+		{Name: "BROWSER", Value: "/bin/true"},
+		{Name: "PATH", Value: "/data:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"},
 	}
 	for k, v := range req.Env {
 		envVars = append(envVars, corev1.EnvVar{Name: k, Value: v})
