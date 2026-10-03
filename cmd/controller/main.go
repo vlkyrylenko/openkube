@@ -30,6 +30,10 @@ func main() {
 	gatewaySection := getEnv("GATEWAY_SECTION", "https")
 	defaultCPU := getEnv("DEFAULT_CPU", "500m")
 	defaultMemory := getEnv("DEFAULT_MEMORY", "512Mi")
+	s3Bucket := getEnv("S3_BUCKET", "")
+	s3Region := getEnv("S3_REGION", "ca-central-1")
+	s3SecretName := getEnv("S3_SECRET_NAME", "")
+	s3BackupInterval, _ := strconv.Atoi(getEnv("S3_BACKUP_INTERVAL", "300"))
 
 	cfg := k8s.Config{
 		Namespace:        namespace,
@@ -41,6 +45,10 @@ func main() {
 		GatewaySection:   gatewaySection,
 		DefaultCPU:       defaultCPU,
 		DefaultMemory:    defaultMemory,
+		S3Bucket:         s3Bucket,
+		S3Region:         s3Region,
+		S3SecretName:     s3SecretName,
+		S3BackupInterval: s3BackupInterval,
 	}
 
 	restCfg, err := config.GetConfig()

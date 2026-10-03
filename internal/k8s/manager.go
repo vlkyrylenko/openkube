@@ -39,6 +39,10 @@ type Config struct {
 	GatewaySection   string
 	DefaultCPU       string
 	DefaultMemory    string
+	S3Bucket         string
+	S3Region         string
+	S3SecretName     string
+	S3BackupInterval int
 }
 
 // Manager handles workspace lifecycle operations.
@@ -175,6 +179,48 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 
 	initContainers := []corev1.Container{}
 
+	// Restore session data from S3 if it doesn't exist locally
+	if m.cfg.S3Bucket != "" && m.cfg.S3SecretName != "" {
+		initContainers = append(initContainers, corev1.Container{
+			Name:            "restore-from-s3",
+			Image:           "amazon/aws-cli:latest",
+			ImagePullPolicy: corev1.PullIfNotPresent,
+			Command:         []string{"/bin/sh", "-c"},
+			Args: []string{`
+				if [ -f /data/opencode.db ]; then
+					echo "Session database already exists, skipping restore"
+					exit 0
+				fi
+				echo "Restoring session data from S3..."
+				aws s3 sync s3://` + m.cfg.S3Bucket + `/workspaces/` + name + ` /data \
+					--exclude "worktrees/*" \
+					--exclude "node_modules/*" \
+					--exclude "package.json" \
+					--exclude "bun.lock" \
+					--exclude "bin/*" \
+					--exclude ".gitignore" || echo "No data in S3 yet, continuing..."
+			`},
+			Env: []corev1.EnvVar{
+				{Name: "AWS_ACCESS_KEY_ID", ValueFrom: &corev1.EnvVarSource{
+					SecretKeyRef: &corev1.SecretKeySelector{
+						LocalObjectReference: corev1.LocalObjectReference{Name: m.cfg.S3SecretName},
+						Key:                  "access_key_id",
+					},
+				}},
+				{Name: "AWS_SECRET_ACCESS_KEY", ValueFrom: &corev1.EnvVarSource{
+					SecretKeyRef: &corev1.SecretKeySelector{
+						LocalObjectReference: corev1.LocalObjectReference{Name: m.cfg.S3SecretName},
+						Key:                  "secret_access_key",
+					},
+				}},
+				{Name: "AWS_DEFAULT_REGION", Value: m.cfg.S3Region},
+			},
+			VolumeMounts: []corev1.VolumeMount{
+				{Name: "data", MountPath: "/data"},
+			},
+		})
+	}
+
 	if req.GitURL != "" {
 		cloneURL := req.GitURL
 		if req.CloneToken != "" {
@@ -211,6 +257,108 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 		VolumeMounts: []corev1.VolumeMount{{Name: "workspace", MountPath: "/workspace"}},
 	})
 
+	containers := []corev1.Container{
+		{
+			Name:       "opencode",
+			Image:      image,
+			Command:    []string{"sh", "-c"},
+			Args:       []string{"apk add --no-cache git && opencode serve --hostname 0.0.0.0 --log-level DEBUG --print-logs"},
+			WorkingDir: "/workspace",
+			Env:        envVars,
+			Ports: []corev1.ContainerPort{
+				{ContainerPort: 4096, Name: "http"},
+			},
+			ReadinessProbe: &corev1.Probe{
+				ProbeHandler: corev1.ProbeHandler{
+					HTTPGet: &corev1.HTTPGetAction{
+						Path: "/global/health",
+						Port: intstr.FromInt(4096),
+					},
+				},
+				InitialDelaySeconds: 3,
+				PeriodSeconds:       2,
+				FailureThreshold:    3,
+			},
+			Resources: corev1.ResourceRequirements{
+				Requests: corev1.ResourceList{
+					corev1.ResourceCPU:    cpuReq,
+					corev1.ResourceMemory: memReq,
+				},
+				Limits: corev1.ResourceList{
+					corev1.ResourceCPU:    cpuReq,
+					corev1.ResourceMemory: memReq,
+				},
+			},
+			VolumeMounts: []corev1.VolumeMount{
+				{Name: "workspace", MountPath: "/workspace"},
+				{Name: "data", MountPath: "/data"},
+			},
+		},
+	}
+
+	// Add S3 backup sidecar if configured
+	if m.cfg.S3Bucket != "" && m.cfg.S3SecretName != "" {
+		backupInterval := m.cfg.S3BackupInterval
+		if backupInterval == 0 {
+			backupInterval = 300 // default 5 minutes
+		}
+		containers = append(containers, corev1.Container{
+			Name:            "backup-to-s3",
+			Image:           "amazon/aws-cli:latest",
+			ImagePullPolicy: corev1.PullIfNotPresent,
+			Command:         []string{"/bin/sh", "-c"},
+			Args: []string{`
+				echo "Starting backup sidecar (interval: ` + fmt.Sprintf("%d", backupInterval) + `s)"
+				while true; do
+					echo "Backing up session data to S3..."
+					aws s3 sync /data s3://` + m.cfg.S3Bucket + `/workspaces/` + name + ` \
+						--exclude "worktrees/*" \
+						--exclude "node_modules/*" \
+						--exclude "package.json" \
+						--exclude "bun.lock" \
+						--exclude "bin/*" \
+						--exclude ".gitignore" \
+						--delete || echo "Backup failed, will retry"
+					echo "Backup complete, sleeping for ` + fmt.Sprintf("%d", backupInterval) + `s"
+					sleep ` + fmt.Sprintf("%d", backupInterval) + `
+				done
+			`},
+			Env: []corev1.EnvVar{
+				{Name: "AWS_ACCESS_KEY_ID", ValueFrom: &corev1.EnvVarSource{
+					SecretKeyRef: &corev1.SecretKeySelector{
+						LocalObjectReference: corev1.LocalObjectReference{Name: m.cfg.S3SecretName},
+						Key:                  "access_key_id",
+					},
+				}},
+				{Name: "AWS_SECRET_ACCESS_KEY", ValueFrom: &corev1.EnvVarSource{
+					SecretKeyRef: &corev1.SecretKeySelector{
+						LocalObjectReference: corev1.LocalObjectReference{Name: m.cfg.S3SecretName},
+						Key:                  "secret_access_key",
+					},
+				}},
+				{Name: "AWS_DEFAULT_REGION", Value: m.cfg.S3Region},
+			},
+			Resources: corev1.ResourceRequirements{
+				Requests: corev1.ResourceList{
+					corev1.ResourceCPU:    resource.MustParse("50m"),
+					corev1.ResourceMemory: resource.MustParse("64Mi"),
+				},
+				Limits: corev1.ResourceList{
+					corev1.ResourceCPU:    resource.MustParse("200m"),
+					corev1.ResourceMemory: resource.MustParse("128Mi"),
+				},
+			},
+			VolumeMounts: []corev1.VolumeMount{
+				{Name: "data", MountPath: "/data"},
+			},
+		})
+	}
+
+	volumes := []corev1.Volume{
+		{Name: "workspace", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+		{Name: "data", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+	}
+
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:        name,
@@ -221,46 +369,8 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 		Spec: corev1.PodSpec{
 			RestartPolicy:  corev1.RestartPolicyAlways,
 			InitContainers: initContainers,
-			Containers: []corev1.Container{
-				{
-					Name:       "opencode",
-					Image:      image,
-					Command:    []string{"sh", "-c"},
-					Args:       []string{"apk add --no-cache git && opencode serve --hostname 0.0.0.0 --log-level DEBUG --print-logs"},
-					WorkingDir: "/workspace",
-					Env:        envVars,
-					Ports: []corev1.ContainerPort{
-						{ContainerPort: 4096, Name: "http"},
-					},
-					ReadinessProbe: &corev1.Probe{
-						ProbeHandler: corev1.ProbeHandler{
-							HTTPGet: &corev1.HTTPGetAction{
-								Path: "/global/health",
-								Port: intstr.FromInt(4096),
-							},
-						},
-						InitialDelaySeconds: 3,
-						PeriodSeconds:       2,
-						FailureThreshold:    3,
-					},
-					Resources: corev1.ResourceRequirements{
-						Requests: corev1.ResourceList{
-							corev1.ResourceCPU:    cpuReq,
-							corev1.ResourceMemory: memReq,
-						},
-						Limits: corev1.ResourceList{
-							corev1.ResourceCPU:    cpuReq,
-							corev1.ResourceMemory: memReq,
-						},
-					},
-					VolumeMounts: []corev1.VolumeMount{
-						{Name: "workspace", MountPath: "/workspace"},
-					},
-				},
-			},
-			Volumes: []corev1.Volume{
-				{Name: "workspace", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
-			},
+			Containers:     containers,
+			Volumes:        volumes,
 		},
 	}
 
