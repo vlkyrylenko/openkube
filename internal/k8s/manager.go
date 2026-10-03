@@ -43,6 +43,7 @@ type Config struct {
 	S3Region         string
 	S3SecretName     string
 	S3BackupInterval int
+	ImagePullSecrets []string
 }
 
 // Manager handles workspace lifecycle operations.
@@ -371,6 +372,16 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 			InitContainers: initContainers,
 			Containers:     containers,
 			Volumes:        volumes,
+			ImagePullSecrets: func() []corev1.LocalObjectReference {
+				if len(m.cfg.ImagePullSecrets) == 0 {
+					return nil
+				}
+				secrets := make([]corev1.LocalObjectReference, len(m.cfg.ImagePullSecrets))
+				for i, s := range m.cfg.ImagePullSecrets {
+					secrets[i] = corev1.LocalObjectReference{Name: s}
+				}
+				return secrets
+			}(),
 		},
 	}
 
