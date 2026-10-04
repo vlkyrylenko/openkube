@@ -30,20 +30,21 @@ var nonDNS = regexp.MustCompile(`[^a-z0-9\-.]`)
 
 // Config holds controller configuration.
 type Config struct {
-	Namespace        string
-	WorkspaceHost    string
-	TTLMinutes       int
-	Image            string
-	GatewayName      string
-	GatewayNamespace string
-	GatewaySection   string
-	DefaultCPU       string
-	DefaultMemory    string
-	S3Bucket         string
-	S3Region         string
-	S3SecretName     string
-	S3BackupInterval int
-	ImagePullSecrets []string
+	Namespace              string
+	WorkspaceHost          string
+	TTLMinutes             int
+	Image                  string
+	GatewayName            string
+	GatewayNamespace       string
+	GatewaySection         string
+	DefaultCPU             string
+	DefaultMemory          string
+	S3Bucket               string
+	S3Region               string
+	S3SecretName           string
+	S3BackupInterval       int
+	ImagePullSecrets       []string
+	ProviderSecretName     string
 }
 
 // Manager handles workspace lifecycle operations.
@@ -171,6 +172,19 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 		envVars = append(envVars, corev1.EnvVar{Name: k, Value: v})
 	}
 
+	// Add provider secret if configured
+	if m.cfg.ProviderSecretName != "" {
+		envVars = append(envVars, corev1.EnvVar{
+			Name: "OPENCODE_PROVIDER_SECRET",
+			ValueFrom: &corev1.EnvVarSource{
+				SecretKeyRef: &corev1.SecretKeySelector{
+					LocalObjectReference: corev1.LocalObjectReference{Name: m.cfg.ProviderSecretName},
+					Key:                  "OPENCODE_API_KEY",
+				},
+			},
+		})
+	}
+
 	cpuReq, _ := resource.ParseQuantity(m.cfg.DefaultCPU)
 	memReq, _ := resource.ParseQuantity(m.cfg.DefaultMemory)
 	if req.Resources != nil {
@@ -203,7 +217,12 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 					--exclude "package.json" \
 					--exclude "bun.lock" \
 					--exclude "bin/*" \
-					--exclude ".gitignore" || echo "No data in S3 yet, continuing..."
+					--exclude ".gitignore" \
+					--exclude "opencode.jsonc" \
+					--exclude "*.env" \
+					--exclude "*.key" \
+					--exclude "*.pem" \
+					--exclude "*.secret" || echo "No data in S3 yet, continuing..."
 			`},
 			Env: []corev1.EnvVar{
 				{Name: "AWS_ACCESS_KEY_ID", ValueFrom: &corev1.EnvVarSource{
@@ -323,6 +342,11 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 						--exclude "bun.lock" \
 						--exclude "bin/*" \
 						--exclude ".gitignore" \
+						--exclude "opencode.jsonc" \
+						--exclude "*.env" \
+						--exclude "*.key" \
+						--exclude "*.pem" \
+						--exclude "*.secret" \
 						--delete || echo "Backup failed, will retry"
 					echo "Backup complete, sleeping for ` + fmt.Sprintf("%d", backupInterval) + `s"
 					sleep ` + fmt.Sprintf("%d", backupInterval) + `
