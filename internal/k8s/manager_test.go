@@ -18,7 +18,7 @@ func testScheme(t *testing.T) *runtime.Scheme {
 	if err := corev1.AddToScheme(s); err != nil {
 		t.Fatalf("register corev1: %v", err)
 	}
-	if err := gatewayv1.AddToScheme(s); err != nil {
+	if err := gatewayv1.Install(s); err != nil {
 		t.Fatalf("register gateway-api: %v", err)
 	}
 	return s
