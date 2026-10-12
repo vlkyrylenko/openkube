@@ -47,20 +47,21 @@ var (
 
 // Config holds controller configuration.
 type Config struct {
-	Namespace        string
-	WorkspaceHost    string
-	TTLMinutes       int
-	Image            string
-	GatewayName      string
-	GatewayNamespace string
-	GatewaySection   string
-	DefaultCPU       string
-	DefaultMemory    string
-	S3Bucket         string
-	S3Region         string
-	S3SecretName     string
-	S3BackupInterval int
-	ImagePullSecrets []string
+	Namespace          string
+	WorkspaceHost      string
+	TTLMinutes         int
+	Image              string
+	GatewayName        string
+	GatewayNamespace   string
+	GatewaySection     string
+	DefaultCPU         string
+	DefaultMemory      string
+	S3Bucket           string
+	S3Region           string
+	S3SecretName       string
+	S3BackupInterval   int
+	ImagePullSecrets   []string
+	ProviderSecretName string
 
 	// ControllerAPIURL is the in-cluster URL of this controller's API
 	// (e.g. http://opencode-k8s-controller.example.svc:3000). When set,
@@ -246,13 +247,33 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 	envVars := []corev1.EnvVar{
 		{Name: "PROJECT_ID", Value: req.ProjectID},
 		{Name: "OPENCODE_WORKSPACE_NAME", Value: req.Name},
+		// Full HOME/XDG contract: every mutable path opencode touches must
+		// live on the writable /data PVC. The toolbox image defaults these
+		// to /home/opencode; setting them explicitly keeps sessions working
+		// even if the pod profile ever becomes readOnlyRootFilesystem.
+		{Name: "HOME", Value: "/data"},
 		{Name: "XDG_DATA_HOME", Value: "/data"},
 		{Name: "XDG_CONFIG_HOME", Value: "/data"},
+		{Name: "XDG_STATE_HOME", Value: "/data"},
+		{Name: "XDG_CACHE_HOME", Value: "/data"},
 		{Name: "BROWSER", Value: "/bin/true"},
 		{Name: "PATH", Value: "/data:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"},
 	}
 	for k, v := range req.Env {
 		envVars = append(envVars, corev1.EnvVar{Name: k, Value: v})
+	}
+
+	// Add provider secret if configured
+	if m.cfg.ProviderSecretName != "" {
+		envVars = append(envVars, corev1.EnvVar{
+			Name: "OPENCODE_PROVIDER_SECRET",
+			ValueFrom: &corev1.EnvVarSource{
+				SecretKeyRef: &corev1.SecretKeySelector{
+					LocalObjectReference: corev1.LocalObjectReference{Name: m.cfg.ProviderSecretName},
+					Key:                  "OPENCODE_API_KEY",
+				},
+			},
+		})
 	}
 
 	// When configured, tell the plugin which controller API to talk to. The
@@ -299,7 +320,12 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 					--exclude "package.json" \
 					--exclude "bun.lock" \
 					--exclude "bin/*" \
-					--exclude ".gitignore" || echo "No data in S3 yet, continuing..."
+					--exclude ".gitignore" \
+					--exclude "opencode.jsonc" \
+					--exclude "*.env" \
+					--exclude "*.key" \
+					--exclude "*.pem" \
+					--exclude "*.secret" || echo "No data in S3 yet, continuing..."
 			`},
 			Env: []corev1.EnvVar{
 				{Name: "AWS_ACCESS_KEY_ID", ValueFrom: &corev1.EnvVarSource{
@@ -384,10 +410,13 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 
 	containers := []corev1.Container{
 		{
-			Name:       "opencode",
-			Image:      image,
-			Command:    []string{"sh", "-c"},
-			Args:       []string{"apk add --no-cache git && opencode serve --hostname 0.0.0.0 --log-level DEBUG --print-logs"},
+			Name:    "opencode",
+			Image:   image,
+			Command: []string{"sh", "-c"},
+			// git is preinstalled in the toolbox image, which runs as uid 65532
+			// (apk would fail there and short-circuit the &&). Only fall back
+			// to apk for legacy/custom root-run images that lack git.
+			Args:       []string{"if ! command -v git >/dev/null 2>&1; then apk add --no-cache git || true; fi && opencode serve --hostname 0.0.0.0 --log-level DEBUG --print-logs"},
 			WorkingDir: "/workspace",
 			Env:        envVars,
 			Ports: []corev1.ContainerPort{
@@ -446,6 +475,11 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 						--exclude "bun.lock" \
 						--exclude "bin/*" \
 						--exclude ".gitignore" \
+						--exclude "opencode.jsonc" \
+						--exclude "*.env" \
+						--exclude "*.key" \
+						--exclude "*.pem" \
+						--exclude "*.secret" \
 						--delete || echo "Backup failed, will retry"
 					echo "Backup complete, sleeping for ` + fmt.Sprintf("%d", backupInterval) + `s"
 					sleep ` + fmt.Sprintf("%d", backupInterval) + `
