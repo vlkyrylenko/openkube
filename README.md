@@ -114,6 +114,23 @@ Use the `opencode-k8s-workspaces` npm plugin to create workspaces from OpenCode:
 
 Then press `Ctrl+P`, type `warp`, and select **Kubernetes**.
 
+### Managing Projects from the TUI
+
+The same plugin registers project management, so you never need `curl`:
+
+| Slash command | What it does |
+|---|---|
+| `/projects` | List registered projects |
+| `/project-add <name> [description]` | Register a new project (id derived from name) |
+| `/project-remove <id>` | Delete a project (asks before forcing if workspaces are attached) |
+
+The plugin also exposes `project_list`, `project_create`, and `project_delete`
+as agent tools, so natural language works too: *"add a project called
+terraform-cloud for my AWS workspaces"*.
+
+Requires a controller build that includes the `/projects` API (>= the version
+shipped with PR #24).
+
 ### Git Clone Credentials
 
 For private repositories, the plugin auto-detects HTTPS remotes and uses your git credential helper. If the credential helper is not available, set a clone token:
