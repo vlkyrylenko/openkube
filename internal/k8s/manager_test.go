@@ -225,3 +225,38 @@ func TestWorkspaceProjectRoundTrip(t *testing.T) {
 		t.Fatalf("unexpected list result: %+v", list)
 	}
 }
+
+func TestProviderSecretIsOptional(t *testing.T) {
+	ctx := context.Background()
+
+	c := fake.NewClientBuilder().WithScheme(testScheme(t)).Build()
+	m := NewManager(c, Config{
+		Namespace:          "opencode-workspaces",
+		WorkspaceHost:      "ws.test",
+		ProviderSecretName: "opencode-secrets",
+	})
+	if err := m.CreateWorkspace(ctx, &CreateWorkspaceInput{ID: "ws-sec", Name: "Sec"}); err != nil {
+		t.Fatalf("create workspace: %v", err)
+	}
+
+	pod := &corev1.Pod{}
+	if err := c.Get(ctx, types.NamespacedName{Name: "ws-sec", Namespace: "opencode-workspaces"}, pod); err != nil {
+		t.Fatalf("get pod: %v", err)
+	}
+	for _, ctr := range pod.Spec.Containers {
+		if ctr.Name != "opencode" {
+			continue
+		}
+		for _, e := range ctr.Env {
+			if e.Name != "OPENCODE_PROVIDER_SECRET" {
+				continue
+			}
+			ref := e.ValueFrom.SecretKeyRef
+			if ref.Optional == nil || !*ref.Optional {
+				t.Fatal("provider secretKeyRef must be optional so a missing secret cannot block pod startup")
+			}
+			return
+		}
+	}
+	t.Fatal("OPENCODE_PROVIDER_SECRET env not found")
+}
