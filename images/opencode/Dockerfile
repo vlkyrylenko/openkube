@@ -41,10 +41,10 @@ RUN apk add --no-cache \
     helm
 
 # Terraform and GitHub CLI are not packaged for Alpine — install pinned binaries.
-RUN curl -fsSL -o /tmp/terraform.tgz \
-      "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_${TARGETARCH}.tar.gz" \
-  && tar -xzf /tmp/terraform.tgz -C /usr/local/bin terraform \
-  && rm /tmp/terraform.tgz \
+RUN curl -fsSL -o /tmp/terraform.zip \
+      "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_${TARGETARCH}.zip" \
+  && unzip /tmp/terraform.zip terraform -d /usr/local/bin \
+  && rm /tmp/terraform.zip \
   && curl -fsSL -o /tmp/gh.tgz \
       "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_${TARGETARCH}.tar.gz" \
   && tar -xzf /tmp/gh.tgz --strip-components=2 -C /usr/local/bin "gh_${GH_VERSION}_linux_${TARGETARCH}/bin/gh" \
