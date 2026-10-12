@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	pluginfs "github.com/vlkyrylenko/openkube/packages/plugin"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -26,9 +27,13 @@ const (
 	labelWorkspaceName  = "opencode.ai/workspace-name"
 	labelResourceKind   = "opencode.ai/kind"
 	kindProject         = "project"
+	kindPluginSeed      = "plugin-seed"
 	annotationExpiresAt = "opencode.ai/expires-at"
 	annotationCreatedAt = "opencode.ai/created-at"
 	managerValue        = "opencode-k8s-controller"
+
+	// ConfigMap holding the OpenCode plugin files embedded in this binary.
+	pluginConfigMapName = "openkube-plugin"
 )
 
 var nonDNS = regexp.MustCompile(`[^a-z0-9\-.]`)
@@ -57,13 +62,12 @@ type Config struct {
 	S3BackupInterval int
 	ImagePullSecrets []string
 
-	// WorkspacePluginSpec is an npm spec (e.g. "opencode-k8s-workspaces@0.2.0")
-	// injected into every workspace server via OPENCODE_CONFIG_CONTENT, so the
-	// openkube plugin — and thus project management — is available in all
-	// opencode clients: TUI, Web UI, IDE. Empty disables injection.
-	WorkspacePluginSpec string
-	// ControllerAPIURL is the in-cluster URL of this controller's API,
-	// handed to the plugin as OPENKUBE_HOST.
+	// ControllerAPIURL is the in-cluster URL of this controller's API
+	// (e.g. http://opencode-k8s-controller.opencode.svc:3000). When set,
+	// every workspace pod is seeded with the embedded openkube OpenCode
+	// plugin (from packages/plugin, via a ConfigMap) and receives this URL
+	// as OPENKUBE_HOST — so project tools and slash commands are available
+	// in every opencode client: TUI, Web UI, IDE. Empty disables seeding.
 	ControllerAPIURL string
 }
 
@@ -106,6 +110,54 @@ func (m *Manager) EnsureNamespace(ctx context.Context) error {
 		},
 	}
 	return m.client.Create(ctx, ns)
+}
+
+// EnsurePluginConfigMap keeps the openkube-plugin ConfigMap in sync with the
+// plugin sources embedded in this controller binary, so workspace pods always
+// run the plugin version that matches the controller that created them.
+func (m *Manager) EnsurePluginConfigMap(ctx context.Context) error {
+	data := map[string]string{}
+	for _, f := range []struct{ key, path string }{
+		{"index.ts", "src/index.ts"},
+		{"types.ts", "src/types.ts"},
+		{"package.json", "pod-package.json"},
+	} {
+		b, err := pluginfs.Files.ReadFile(f.path)
+		if err != nil {
+			return fmt.Errorf("read embedded plugin file %s: %w", f.path, err)
+		}
+		data[f.key] = string(b)
+	}
+
+	labels := map[string]string{
+		labelManagedBy:    managerValue,
+		labelResourceKind: kindPluginSeed,
+	}
+
+	existing := &corev1.ConfigMap{}
+	err := m.client.Get(ctx, types.NamespacedName{Name: pluginConfigMapName, Namespace: m.cfg.Namespace}, existing)
+	if errors.IsNotFound(err) {
+		cm := &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      pluginConfigMapName,
+				Namespace: m.cfg.Namespace,
+				Labels:    labels,
+			},
+			Data: data,
+		}
+		return m.client.Create(ctx, cm)
+	}
+	if err != nil {
+		return fmt.Errorf("get plugin configmap: %w", err)
+	}
+	existing.Data = data
+	if existing.Labels == nil {
+		existing.Labels = map[string]string{}
+	}
+	for k, v := range labels {
+		existing.Labels[k] = v
+	}
+	return m.client.Update(ctx, existing)
 }
 
 func (m *Manager) labels(id string) map[string]string {
@@ -203,15 +255,13 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 		envVars = append(envVars, corev1.EnvVar{Name: k, Value: v})
 	}
 
-	// Load the openkube plugin into the workspace's opencode server. The
-	// plugin registers project tools + slash commands, which every client of
-	// this server (TUI, Web UI, IDE) then exposes — the config is merged at
-	// startup and the npm package auto-installed by opencode's bun runtime.
-	if m.cfg.WorkspacePluginSpec != "" && m.cfg.ControllerAPIURL != "" {
-		envVars = append(envVars,
-			corev1.EnvVar{Name: "OPENKUBE_HOST", Value: m.cfg.ControllerAPIURL},
-			corev1.EnvVar{Name: "OPENCODE_CONFIG_CONTENT", Value: fmt.Sprintf(`{"plugin":[%q]}`, m.cfg.WorkspacePluginSpec)},
-		)
+	// When configured, tell the plugin which controller API to talk to. The
+	// plugin file itself is seeded into /data/opencode/plugins/ by the
+	// seed-openkube-plugin init container below; opencode auto-loads it, so
+	// project tools/commands appear in every client (TUI, Web UI, IDE) of
+	// this workspace's server.
+	if m.cfg.ControllerAPIURL != "" {
+		envVars = append(envVars, corev1.EnvVar{Name: "OPENKUBE_HOST", Value: m.cfg.ControllerAPIURL})
 	}
 
 	cpuReq, _ := resource.ParseQuantity(m.cfg.DefaultCPU)
@@ -244,6 +294,8 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 					--exclude "worktrees/*" \
 					--exclude "node_modules/*" \
 					--exclude "opencode/node_modules/*" \
+					--exclude "opencode/plugins/*" \
+					--exclude "opencode/package.json" \
 					--exclude "package.json" \
 					--exclude "bun.lock" \
 					--exclude "bin/*" \
@@ -306,6 +358,30 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 		VolumeMounts: []corev1.VolumeMount{{Name: "workspace", MountPath: "/workspace"}},
 	})
 
+	if m.cfg.ControllerAPIURL != "" {
+		initContainers = append(initContainers, corev1.Container{
+			Name:            "seed-openkube-plugin",
+			Image:           image,
+			ImagePullPolicy: corev1.PullIfNotPresent,
+			Command:         []string{"sh", "-c"},
+			// The plugin TS files come from the openkube-plugin ConfigMap,
+			// which the controller keeps in sync with its own embedded copy.
+			// opencode runs `bun install` against the config-dir package.json
+			// at startup, so @opencode-ai/plugin resolves for the plugin.
+			Args: []string{`
+				set -e
+				mkdir -p /data/opencode/plugins
+				cp -f /seed/index.ts /data/opencode/plugins/openkube.ts
+				cp -f /seed/types.ts /data/opencode/plugins/types.ts
+				[ -f /data/opencode/package.json ] || cp /seed/package.json /data/opencode/package.json
+			`},
+			VolumeMounts: []corev1.VolumeMount{
+				{Name: "data", MountPath: "/data"},
+				{Name: "openkube-plugin", MountPath: "/seed", ReadOnly: true},
+			},
+		})
+	}
+
 	containers := []corev1.Container{
 		{
 			Name:       "opencode",
@@ -364,6 +440,8 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 						--exclude "worktrees/*" \
 						--exclude "node_modules/*" \
 						--exclude "opencode/node_modules/*" \
+						--exclude "opencode/plugins/*" \
+						--exclude "opencode/package.json" \
 						--exclude "package.json" \
 						--exclude "bun.lock" \
 						--exclude "bin/*" \
@@ -407,6 +485,16 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 	volumes := []corev1.Volume{
 		{Name: "workspace", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
 		{Name: "data", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+	}
+	if m.cfg.ControllerAPIURL != "" {
+		volumes = append(volumes, corev1.Volume{
+			Name: "openkube-plugin",
+			VolumeSource: corev1.VolumeSource{
+				ConfigMap: &corev1.ConfigMapVolumeSource{
+					LocalObjectReference: corev1.LocalObjectReference{Name: pluginConfigMapName},
+				},
+			},
+		})
 	}
 
 	pod := &corev1.Pod{
