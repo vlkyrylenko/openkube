@@ -38,6 +38,11 @@ func main() {
 	imagePullSecrets := getEnvList("IMAGE_PULL_SECRETS")
 	providerSecretName := getEnv("PROVIDER_SECRET_NAME", "")
 	controllerAPIURL := getEnv("CONTROLLER_API_URL", "")
+	setupImage := getEnv("WORKSPACE_SETUP_IMAGE", "")
+	gitDepth, err := strconv.Atoi(getEnv("WORKSPACE_GIT_DEPTH", "1"))
+	if err != nil || gitDepth < 0 {
+		gitDepth = 1
+	}
 
 	cfg := k8s.Config{
 		Namespace:          namespace,
@@ -56,6 +61,8 @@ func main() {
 		ImagePullSecrets:   imagePullSecrets,
 		ProviderSecretName: providerSecretName,
 		ControllerAPIURL:   controllerAPIURL,
+		SetupImage:         setupImage,
+		GitDepth:           gitDepth,
 	}
 
 	restCfg, err := config.GetConfig()

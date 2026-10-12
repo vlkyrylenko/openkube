@@ -3,6 +3,7 @@ package k8s
 import (
 	"context"
 	stderrors "errors"
+	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -147,14 +148,19 @@ func TestWorkspacePluginInjection(t *testing.T) {
 		t.Fatalf("OPENKUBE_HOST not injected: %q", host)
 	}
 
+	// Plugin seeding now lives inside the merged workspace-preflight init
+	// container (one spawn instead of four, restore/clone run in parallel).
 	seeded := false
 	for _, ic := range pod.Spec.InitContainers {
-		if ic.Name == "seed-openkube-plugin" {
+		if ic.Name == "workspace-preflight" && strings.Contains(ic.Args[0], "/seed/index.ts") {
 			seeded = true
 		}
 	}
 	if !seeded {
-		t.Fatalf("seed init container missing: %v", pod.Spec.InitContainers)
+		t.Fatalf("plugin seed missing from preflight container: %v", pod.Spec.InitContainers)
+	}
+	if len(pod.Spec.InitContainers) != 1 {
+		t.Fatalf("expected exactly one merged init container, got %v", pod.Spec.InitContainers)
 	}
 	vol := false
 	for _, v := range pod.Spec.Volumes {
@@ -182,9 +188,12 @@ func TestWorkspacePluginInjection(t *testing.T) {
 			}
 		}
 	}
+	if len(pod2.Spec.InitContainers) != 1 {
+		t.Fatalf("expected exactly one preflight container, got %v", pod2.Spec.InitContainers)
+	}
 	for _, ic := range pod2.Spec.InitContainers {
-		if ic.Name == "seed-openkube-plugin" {
-			t.Fatal("seed container leaked into unconfigured workspace")
+		if strings.Contains(ic.Args[0], "/seed/") {
+			t.Fatal("plugin seed leaked into unconfigured workspace")
 		}
 	}
 }
@@ -223,6 +232,106 @@ func TestWorkspaceProjectRoundTrip(t *testing.T) {
 	}
 	if len(list) != 1 || list[0].ProjectID != "My Project/1" {
 		t.Fatalf("unexpected list result: %+v", list)
+	}
+}
+
+func TestWorkspacePreflightMergedAndParallel(t *testing.T) {
+	ctx := context.Background()
+	c := fake.NewClientBuilder().WithScheme(testScheme(t)).Build()
+	m := NewManager(c, Config{
+		Namespace:        "opencode-workspaces",
+		WorkspaceHost:    "ws.test",
+		ControllerAPIURL: "http://controller:3000",
+		S3Bucket:         "bkt",
+		S3SecretName:     "creds",
+		S3Region:         "ca-central-1",
+		GitDepth:         1,
+	})
+	if err := m.CreateWorkspace(ctx, &CreateWorkspaceInput{
+		ID: "ws-perf", Name: "Perf", ProjectID: "p",
+		GitURL: "https://github.com/acme/app", GitBranch: "main",
+	}); err != nil {
+		t.Fatalf("create workspace: %v", err)
+	}
+	pod := &corev1.Pod{}
+	if err := c.Get(ctx, types.NamespacedName{Name: "ws-perf", Namespace: "opencode-workspaces"}, pod); err != nil {
+		t.Fatalf("get pod: %v", err)
+	}
+
+	if len(pod.Spec.InitContainers) != 1 {
+		t.Fatalf("want 1 merged init container, got %d: %v", len(pod.Spec.InitContainers), pod.Spec.InitContainers)
+	}
+	ic := pod.Spec.InitContainers[0]
+	if ic.Name != "workspace-preflight" {
+		t.Fatalf("unexpected init container %q", ic.Name)
+	}
+	// Merged preflight runs on the workspace image — no extra pulls.
+	if ic.Image != "ghcr.io/anomalyco/opencode:latest" {
+		t.Fatalf("preflight should use the workspace image, got %q", ic.Image)
+	}
+	script := ic.Args[0]
+
+	// The two slow, independent steps run as parallel background jobs.
+	for _, want := range []string{
+		"& pid_restore=$!", "& pid_clone=$!",
+		`wait "$pid_restore"`, `wait "$pid_clone"`,
+	} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("preflight script missing %q:\n%s", want, script)
+		}
+	}
+	// Shallow single-branch clone, restore excludes preserved.
+	if !strings.Contains(script, `git clone --branch "main" --single-branch --depth 1 "https://github.com/acme/app" .`) {
+		t.Fatalf("missing shallow clone command:\n%s", script)
+	}
+	if !strings.Contains(script, "aws s3 sync s3://bkt/workspaces/ws-perf /data") ||
+		!strings.Contains(script, `--exclude "worktrees/*"`) {
+		t.Fatalf("missing restore command:\n%s", script)
+	}
+	// Workspace marker and plugin seed still run after the parallel jobs.
+	if !strings.Contains(script, "mkdir -p /workspace/.git") || !strings.Contains(script, "/seed/index.ts") {
+		t.Fatalf("missing marker/seed steps:\n%s", script)
+	}
+
+	// Fast readiness: 1s startup probe replaces the old 3s initialDelay gate.
+	oc := pod.Spec.Containers[0]
+	if oc.StartupProbe == nil || oc.StartupProbe.PeriodSeconds != 1 {
+		t.Fatalf("missing 1s startup probe: %+v", oc.StartupProbe)
+	}
+	if oc.ReadinessProbe != nil && oc.ReadinessProbe.InitialDelaySeconds != 0 {
+		t.Fatalf("readiness probe must not delay startup: %+v", oc.ReadinessProbe)
+	}
+}
+
+func TestWorkspacePreflightImageAndDepthOverrides(t *testing.T) {
+	ctx := context.Background()
+	c := fake.NewClientBuilder().WithScheme(testScheme(t)).Build()
+	m := NewManager(c, Config{
+		Namespace:     "opencode-workspaces",
+		WorkspaceHost: "ws.test",
+		SetupImage:    "alpine/git:2.48.1",
+		GitDepth:      0, // full history
+	})
+	if err := m.CreateWorkspace(ctx, &CreateWorkspaceInput{
+		ID: "ws-full", Name: "Full", ProjectID: "p",
+		GitURL: "https://github.com/acme/app",
+	}); err != nil {
+		t.Fatalf("create workspace: %v", err)
+	}
+	pod := &corev1.Pod{}
+	if err := c.Get(ctx, types.NamespacedName{Name: "ws-full", Namespace: "opencode-workspaces"}, pod); err != nil {
+		t.Fatalf("get pod: %v", err)
+	}
+	ic := pod.Spec.InitContainers[0]
+	if ic.Image != "alpine/git:2.48.1" {
+		t.Fatalf("WORKSPACE_SETUP_IMAGE override not applied: %q", ic.Image)
+	}
+	if strings.Contains(ic.Args[0], "--depth") {
+		t.Fatalf("GitDepth=0 must clone full history:\n%s", ic.Args[0])
+	}
+	// S3 not configured: no aws references at all.
+	if strings.Contains(ic.Args[0], "aws ") {
+		t.Fatalf("aws restore leaked without S3 config:\n%s", ic.Args[0])
 	}
 }
 

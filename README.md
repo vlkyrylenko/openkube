@@ -8,11 +8,20 @@ OpenCode Kubernetes workspace controller — spin up remote OpenCode workspaces 
 
 The controller creates per-workspace resources in your cluster:
 
-- **Pod** — runs `opencode serve` with a git-cloned workspace
+- **Pod** — runs `opencode serve` with a git-cloned workspace. Before serving, a
+  single `workspace-preflight` init container runs the S3 session restore and the
+  git clone **in parallel**, then stamps the workspace marker and seeds the
+  openkube plugin. Everything runs in the workspace image itself, so pod startup
+  needs no extra image pulls.
 - **Service** — ClusterIP service exposing port 4096
 - **HTTPRoute** — Gateway API route for external access via `<workspace-id>.<workspace-host>`
 
 Idle workspaces are automatically cleaned up after a configurable TTL (default 60 min).
+
+> Tip: pin `DEFAULT_IMAGE` (and your Helm `image.tag`) to a version tag like
+> `ghcr.io/vlkyrylenko/openkube/opencode:1.18.34` rather than `latest`. A `:latest`
+> tag forces `ImagePullPolicy: Always`, adding a registry round trip to every
+> workspace pod start even when the image is already cached on the node.
 
 ## Configuration
 
@@ -30,6 +39,8 @@ Environment variables:
 | `GATEWAY_SECTION` | `https` | Gateway listener section |
 | `DEFAULT_CPU` | `500m` | Default CPU request/limit per workspace |
 | `DEFAULT_MEMORY` | `512Mi` | Default memory request/limit per workspace |
+| `WORKSPACE_SETUP_IMAGE` | *(workspace image)* | Image for the `workspace-preflight` init container. Must provide `sh`, plus `git` (when cloning) and the `aws` CLI (when S3 restore is configured). The bundled toolbox image ships both |
+| `WORKSPACE_GIT_DEPTH` | `1` | `git clone --depth` for new workspaces; `0` = full history (slower clone, but `git log`/`blame` work) |
 | `CONTROLLER_API_URL` | *(empty)* | In-cluster API URL, e.g. `http://opencode-k8s-controller.example.svc:3000`. When set, every workspace pod is seeded with the built-in OpenCode plugin and given this URL as `OPENKUBE_HOST` |
 
 ## API
