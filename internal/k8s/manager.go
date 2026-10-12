@@ -263,7 +263,9 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 		envVars = append(envVars, corev1.EnvVar{Name: k, Value: v})
 	}
 
-	// Add provider secret if configured
+	// Add provider secret if configured. Marked optional so a missing or
+	// late-provisioned secret degrades to "no provider key" instead of
+	// blocking pod startup with CreateContainerConfigError.
 	if m.cfg.ProviderSecretName != "" {
 		envVars = append(envVars, corev1.EnvVar{
 			Name: "OPENCODE_PROVIDER_SECRET",
@@ -271,6 +273,7 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 				SecretKeyRef: &corev1.SecretKeySelector{
 					LocalObjectReference: corev1.LocalObjectReference{Name: m.cfg.ProviderSecretName},
 					Key:                  "OPENCODE_API_KEY",
+					Optional:             ptrTo(true),
 				},
 			},
 		})
