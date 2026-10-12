@@ -260,3 +260,72 @@ func TestProviderSecretIsOptional(t *testing.T) {
 	}
 	t.Fatal("OPENCODE_PROVIDER_SECRET env not found")
 }
+
+func TestWorkspaceAPITokenSeeding(t *testing.T) {
+	ctx := context.Background()
+
+	// Preferred path: token referenced via secret, never plaintext in spec.
+	c := fake.NewClientBuilder().WithScheme(testScheme(t)).Build()
+	m := NewManager(c, Config{
+		Namespace:          "opencode-workspaces",
+		WorkspaceHost:      "ws.test",
+		ControllerAPIURL:   "http://controller.example.svc:3000",
+		APIToken:           "plaintext-leak-if-used",
+		APITokenSecretName: "openkube-api-token",
+	})
+	if err := m.CreateWorkspace(ctx, &CreateWorkspaceInput{ID: "ws-tok", Name: "Tok"}); err != nil {
+		t.Fatalf("create workspace: %v", err)
+	}
+	pod := &corev1.Pod{}
+	if err := c.Get(ctx, types.NamespacedName{Name: "ws-tok", Namespace: "opencode-workspaces"}, pod); err != nil {
+		t.Fatalf("get pod: %v", err)
+	}
+	tokFound := false
+	for _, ctr := range pod.Spec.Containers {
+		if ctr.Name != "opencode" {
+			continue
+		}
+		for _, e := range ctr.Env {
+			if e.Name != "OPENKUBE_API_TOKEN" {
+				continue
+			}
+			tokFound = true
+			if e.Value != "" {
+				t.Fatal("plaintext token leaked into pod spec while secret ref configured")
+			}
+			ref := e.ValueFrom.SecretKeyRef
+			if ref == nil || ref.Name != "openkube-api-token" || ref.Key != "token" || ref.Optional == nil || !*ref.Optional {
+				t.Fatalf("unexpected token source: %+v", e.ValueFrom)
+			}
+		}
+	}
+	if !tokFound {
+		t.Fatal("OPENKUBE_API_TOKEN env not set on workspace container")
+	}
+
+	// Fallback path: no secret name -> plain value so dev setups work.
+	m2 := NewManager(fake.NewClientBuilder().WithScheme(testScheme(t)).Build(), Config{
+		Namespace:        "opencode-workspaces",
+		WorkspaceHost:    "ws.test",
+		ControllerAPIURL: "http://controller.example.svc:3000",
+		APIToken:         "dev-token",
+	})
+	if err := m2.CreateWorkspace(ctx, &CreateWorkspaceInput{ID: "ws-plain-tok", Name: "PT"}); err != nil {
+		t.Fatalf("create workspace: %v", err)
+	}
+	pod2 := &corev1.Pod{}
+	if err := m2.client.Get(ctx, types.NamespacedName{Name: "ws-plain-tok", Namespace: "opencode-workspaces"}, pod2); err != nil {
+		t.Fatalf("get pod: %v", err)
+	}
+	found := false
+	for _, ctr := range pod2.Spec.Containers {
+		for _, e := range ctr.Env {
+			if e.Name == "OPENKUBE_API_TOKEN" && e.Value == "dev-token" {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatal("plain token env not set when no secret name configured")
+	}
+}
