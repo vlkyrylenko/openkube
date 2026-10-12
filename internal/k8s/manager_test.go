@@ -294,7 +294,9 @@ func TestWorkspaceAPITokenSeeding(t *testing.T) {
 				t.Fatal("plaintext token leaked into pod spec while secret ref configured")
 			}
 			ref := e.ValueFrom.SecretKeyRef
-			if ref == nil || ref.Name != "openkube-api-token" || ref.Key != "token" || ref.Optional == nil || !*ref.Optional {
+			// Optional must stay nil/false: a missing secret has to block pod
+			// start (CreateContainerConfigError), not boot a credential-less pod.
+			if ref == nil || ref.Name != "openkube-api-token" || ref.Key != "token" || (ref.Optional != nil && *ref.Optional) {
 				t.Fatalf("unexpected token source: %+v", e.ValueFrom)
 			}
 		}
