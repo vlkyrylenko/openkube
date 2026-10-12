@@ -7,6 +7,10 @@ const projects = new Map<string, any>();
 const server = Bun.serve({
   port: 3999,
   async fetch(req) {
+    // Mirror the controller middleware: bearer required on every endpoint.
+    if (req.headers.get("Authorization") !== "Bearer e2e-token") {
+      return Response.json({ error: "missing bearer token" }, { status: 401 });
+    }
     const url = new URL(req.url);
     if (url.pathname === "/projects" && req.method === "GET") {
       return Response.json([...projects.values()]);
@@ -38,7 +42,7 @@ const input: any = {
   experimental_workspace: { register: (type: string) => { registered = type; } },
 };
 
-const hooks = await plugin(input, { host: "http://localhost:3999" });
+const hooks = await plugin(input, { host: "http://localhost:3999", apiToken: "e2e-token" });
 
 console.log("workspace adapter registered:", registered || "(none)");
 console.log("tools:", Object.keys(hooks.tool ?? {}).join(", "));
@@ -66,5 +70,16 @@ console.log("\n--- config hook injects commands ---");
 const cfg: any = { command: { "my-existing": { description: "kept", template: "x" } } };
 await hooks.config!(cfg);
 console.log("commands now:", Object.keys(cfg.command).join(", "));
+
+console.log("\n--- auth enforcement: plugin without token gets 401 ---");
+{
+  const anonHooks = await plugin(input, { host: "http://localhost:3999" });
+  try {
+    await anonHooks.tool!.project_list.execute({}, {} as any);
+    console.log("ERROR: anonymous call unexpectedly succeeded");
+  } catch (e: any) {
+    console.log("rejected as expected:", String(e.message).slice(0, 60));
+  }
+}
 
 server.stop();
