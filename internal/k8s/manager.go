@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
 	"log/slog"
 	"regexp"
@@ -14,19 +15,30 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
-	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 )
 
 const (
 	labelManagedBy      = "app.kubernetes.io/managed-by"
 	labelWorkspaceID    = "opencode.ai/workspace-id"
+	labelProjectID      = "opencode.ai/project-id"
+	labelWorkspaceName  = "opencode.ai/workspace-name"
+	labelResourceKind   = "opencode.ai/kind"
+	kindProject         = "project"
 	annotationExpiresAt = "opencode.ai/expires-at"
 	annotationCreatedAt = "opencode.ai/created-at"
 	managerValue        = "opencode-k8s-controller"
 )
 
 var nonDNS = regexp.MustCompile(`[^a-z0-9\-.]`)
+
+// Project-related sentinel errors for API-level mapping.
+var (
+	ErrProjectExists   = stderrors.New("project already exists")
+	ErrProjectNotFound = stderrors.New("project not found")
+	ErrProjectInUse    = stderrors.New("project has attached workspaces")
+)
 
 // Config holds controller configuration.
 type Config struct {
@@ -149,8 +161,19 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 	}
 
 	labels := m.labels(req.ID)
+	if req.ProjectID != "" {
+		// Sanitize so the label value is always valid; raw value is kept
+		// in the annotation below and preferred on reads.
+		labels[labelProjectID] = SanitizeName(req.ProjectID)
+	}
 	annotations := map[string]string{
 		annotationCreatedAt: time.Now().UTC().Format(time.RFC3339),
+	}
+	if req.ProjectID != "" {
+		annotations[labelProjectID] = req.ProjectID
+	}
+	if req.Name != "" {
+		annotations[labelWorkspaceName] = req.Name
 	}
 	if exp := m.expiresAt(); exp != "" {
 		annotations[annotationExpiresAt] = exp
@@ -567,8 +590,8 @@ func (m *Manager) GetWorkspace(ctx context.Context, id string) (*WorkspaceState,
 
 	return &WorkspaceState{
 		ID:            id,
-		Name:          pod.Labels["opencode.ai/workspace-name"],
-		ProjectID:     pod.Labels["opencode.ai/project-id"],
+		Name:          firstNonEmpty(pod.Annotations[labelWorkspaceName], pod.Labels[labelWorkspaceName]),
+		ProjectID:     firstNonEmpty(pod.Annotations[labelProjectID], pod.Labels[labelProjectID]),
 		Status:        status,
 		URL:           url,
 		FailureReason: failureReason,
@@ -612,8 +635,8 @@ func (m *Manager) ListWorkspaces(ctx context.Context) ([]WorkspaceState, error) 
 
 		result = append(result, WorkspaceState{
 			ID:            id,
-			Name:          pod.Labels["opencode.ai/workspace-name"],
-			ProjectID:     pod.Labels["opencode.ai/project-id"],
+			Name:          firstNonEmpty(pod.Annotations[labelWorkspaceName], pod.Labels[labelWorkspaceName]),
+			ProjectID:     firstNonEmpty(pod.Annotations[labelProjectID], pod.Labels[labelProjectID]),
 			Status:        status,
 			URL:           url,
 			FailureReason: failureReason,
@@ -745,6 +768,158 @@ func readFailureReason(pod *corev1.Pod) string {
 	return ""
 }
 
+// ProjectState is the internal representation of a project.
+type ProjectState struct {
+	ID          string
+	Name        string
+	Description string
+	CreatedAt   time.Time
+}
+
+// projectConfigMapName maps a project ID to its ConfigMap name.
+func projectConfigMapName(id string) string {
+	return "project-" + SanitizeName(id)
+}
+
+func projectLabels(id string) map[string]string {
+	return map[string]string{
+		labelManagedBy:    managerValue,
+		labelProjectID:    SanitizeName(id),
+		labelResourceKind: kindProject,
+	}
+}
+
+// CreateProject stores a new project as a ConfigMap in the workspace namespace.
+func (m *Manager) CreateProject(ctx context.Context, id, name, description string) (*ProjectState, error) {
+	if id == "" {
+		id = SanitizeName(name)
+	}
+	if SanitizeName(id) == "" {
+		return nil, fmt.Errorf("project id %q is not usable as a name", id)
+	}
+
+	createdAt := time.Now().UTC()
+	cm := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        projectConfigMapName(id),
+			Namespace:   m.cfg.Namespace,
+			Labels:      projectLabels(id),
+			Annotations: map[string]string{labelProjectID: id},
+		},
+		Data: map[string]string{
+			"id":          id,
+			"name":        name,
+			"description": description,
+			"createdAt":   createdAt.Format(time.RFC3339),
+		},
+	}
+
+	err := m.client.Create(ctx, cm)
+	if err != nil {
+		if errors.IsAlreadyExists(err) {
+			return nil, fmt.Errorf("project %q: %w", id, ErrProjectExists)
+		}
+		return nil, fmt.Errorf("create project configmap: %w", err)
+	}
+
+	slog.Info("project created", "id", id, "name", name)
+	return &ProjectState{ID: id, Name: name, Description: description, CreatedAt: createdAt}, nil
+}
+
+// GetProject returns a project by ID, or nil if it does not exist.
+func (m *Manager) GetProject(ctx context.Context, id string) (*ProjectState, error) {
+	cm := &corev1.ConfigMap{}
+	err := m.client.Get(ctx, types.NamespacedName{
+		Name:      projectConfigMapName(id),
+		Namespace: m.cfg.Namespace,
+	}, cm)
+	if err != nil {
+		if errors.IsNotFound(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("get project configmap: %w", err)
+	}
+	return projectFromConfigMap(cm), nil
+}
+
+// ListProjects returns all managed projects.
+func (m *Manager) ListProjects(ctx context.Context) ([]ProjectState, error) {
+	cmList := &corev1.ConfigMapList{}
+	err := m.client.List(ctx, cmList,
+		client.InNamespace(m.cfg.Namespace),
+		client.MatchingLabels{labelManagedBy: managerValue, labelResourceKind: kindProject},
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list project configmaps: %w", err)
+	}
+
+	result := make([]ProjectState, 0, len(cmList.Items))
+	for i := range cmList.Items {
+		p := projectFromConfigMap(&cmList.Items[i])
+		if p != nil {
+			result = append(result, *p)
+		}
+	}
+	return result, nil
+}
+
+// DeleteProject removes a project. It refuses to delete projects that still
+// have workspaces attached unless force is set.
+func (m *Manager) DeleteProject(ctx context.Context, id string, force bool) error {
+	if !force {
+		wss, err := m.ListWorkspaces(ctx)
+		if err != nil {
+			return fmt.Errorf("list workspaces: %w", err)
+		}
+		for _, ws := range wss {
+			if ws.ProjectID == id {
+				return fmt.Errorf("project %q still has workspace %q attached: %w", id, ws.ID, ErrProjectInUse)
+			}
+		}
+	}
+
+	cm := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: projectConfigMapName(id), Namespace: m.cfg.Namespace},
+	}
+	if err := m.client.Delete(ctx, cm); err != nil {
+		if errors.IsNotFound(err) {
+			return fmt.Errorf("project %q: %w", id, ErrProjectNotFound)
+		}
+		return fmt.Errorf("delete project configmap: %w", err)
+	}
+	slog.Info("project deleted", "id", id)
+	return nil
+}
+
+// projectFromConfigMap decodes a project ConfigMap; nil when malformed.
+func projectFromConfigMap(cm *corev1.ConfigMap) *ProjectState {
+	id := cm.Data["id"]
+	if id == "" {
+		return nil
+	}
+	createdAt := cm.CreationTimestamp.Time
+	if s := cm.Data["createdAt"]; s != "" {
+		if t, err := time.Parse(time.RFC3339, s); err == nil {
+			createdAt = t
+		}
+	}
+	return &ProjectState{
+		ID:          id,
+		Name:        cm.Data["name"],
+		Description: cm.Data["description"],
+		CreatedAt:   createdAt,
+	}
+}
+
 func ptrTo[T any](v T) *T {
 	return &v
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
 }

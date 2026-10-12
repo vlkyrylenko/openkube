@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"time"
@@ -39,6 +40,12 @@ func NewServer(manager *k8s.Manager, cfg k8s.Config, addr string) *Server {
 		r.Get("/{id}", s.handleGetWorkspace)
 		r.Delete("/{id}", s.handleDeleteWorkspace)
 	})
+	r.Route("/projects", func(r chi.Router) {
+		r.Get("/", s.handleListProjects)
+		r.Post("/", s.handleCreateProject)
+		r.Get("/{id}", s.handleGetProject)
+		r.Delete("/{id}", s.handleDeleteProject)
+	})
 
 	s.Server = &http.Server{
 		Addr:         addr,
@@ -65,8 +72,12 @@ func (s *Server) handleListWorkspaces(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to list workspaces")
 		return
 	}
+	projectID := r.URL.Query().Get("projectID")
 	resp := make([]schema.WorkspaceResponse, 0, len(workspaces))
 	for _, ws := range workspaces {
+		if projectID != "" && ws.ProjectID != projectID {
+			continue
+		}
 		resp = append(resp, toResponse(ws))
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -143,6 +154,79 @@ func (s *Server) handleDeleteWorkspace(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"success": true})
 }
 
+func (s *Server) handleListProjects(w http.ResponseWriter, r *http.Request) {
+	projects, err := s.manager.ListProjects(r.Context())
+	if err != nil {
+		slog.Error("list projects failed", "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to list projects")
+		return
+	}
+	resp := make([]schema.ProjectResponse, 0, len(projects))
+	for _, p := range projects {
+		resp = append(resp, toProjectResponse(p))
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
+	var req schema.CreateProjectRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	if req.Name == "" && req.ID == "" {
+		writeError(w, http.StatusBadRequest, "name or id is required")
+		return
+	}
+
+	project, err := s.manager.CreateProject(r.Context(), req.ID, req.Name, req.Description)
+	if err != nil {
+		switch {
+		case errors.Is(err, k8s.ErrProjectExists):
+			writeError(w, http.StatusConflict, err.Error())
+		default:
+			slog.Error("create project failed", "name", req.Name, "error", err)
+			writeError(w, http.StatusInternalServerError, "failed to create project")
+		}
+		return
+	}
+	writeJSON(w, http.StatusCreated, toProjectResponse(*project))
+}
+
+func (s *Server) handleGetProject(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	project, err := s.manager.GetProject(r.Context(), id)
+	if err != nil {
+		slog.Error("get project failed", "id", id, "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to get project")
+		return
+	}
+	if project == nil {
+		writeError(w, http.StatusNotFound, "project not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, toProjectResponse(*project))
+}
+
+func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	force := r.URL.Query().Get("force") == "true"
+
+	if err := s.manager.DeleteProject(r.Context(), id, force); err != nil {
+		switch {
+		case errors.Is(err, k8s.ErrProjectNotFound):
+			writeError(w, http.StatusNotFound, err.Error())
+		case errors.Is(err, k8s.ErrProjectInUse):
+			writeError(w, http.StatusConflict, err.Error())
+		default:
+			slog.Error("delete project failed", "id", id, "error", err)
+			writeError(w, http.StatusInternalServerError, "failed to delete project")
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"success": true})
+}
+
 func toResponse(ws k8s.WorkspaceState) schema.WorkspaceResponse {
 	return schema.WorkspaceResponse{
 		ID:            ws.ID,
@@ -152,6 +236,15 @@ func toResponse(ws k8s.WorkspaceState) schema.WorkspaceResponse {
 		URL:           ws.URL,
 		FailureReason: ws.FailureReason,
 		CreatedAt:     ws.CreatedAt,
+	}
+}
+
+func toProjectResponse(p k8s.ProjectState) schema.ProjectResponse {
+	return schema.ProjectResponse{
+		ID:          p.ID,
+		Name:        p.Name,
+		Description: p.Description,
+		CreatedAt:   p.CreatedAt,
 	}
 }
 
