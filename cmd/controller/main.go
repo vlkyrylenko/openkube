@@ -36,22 +36,26 @@ func main() {
 	s3SecretName := getEnv("S3_SECRET_NAME", "")
 	s3BackupInterval, _ := strconv.Atoi(getEnv("S3_BACKUP_INTERVAL", "300"))
 	imagePullSecrets := getEnvList("IMAGE_PULL_SECRETS")
+	workspacePluginSpec := getEnv("WORKSPACE_PLUGIN_SPEC", "")
+	controllerAPIURL := getEnv("CONTROLLER_API_URL", "")
 
 	cfg := k8s.Config{
-		Namespace:        namespace,
-		WorkspaceHost:    workspaceHost,
-		TTLMinutes:       ttlMinutes,
-		Image:            defaultImage,
-		GatewayName:      gatewayName,
-		GatewayNamespace: gatewayNamespace,
-		GatewaySection:   gatewaySection,
-		DefaultCPU:       defaultCPU,
-		DefaultMemory:    defaultMemory,
-		S3Bucket:         s3Bucket,
-		S3Region:         s3Region,
-		S3SecretName:     s3SecretName,
-		S3BackupInterval: s3BackupInterval,
-		ImagePullSecrets: imagePullSecrets,
+		Namespace:           namespace,
+		WorkspaceHost:       workspaceHost,
+		TTLMinutes:          ttlMinutes,
+		Image:               defaultImage,
+		GatewayName:         gatewayName,
+		GatewayNamespace:    gatewayNamespace,
+		GatewaySection:      gatewaySection,
+		DefaultCPU:          defaultCPU,
+		DefaultMemory:       defaultMemory,
+		S3Bucket:            s3Bucket,
+		S3Region:            s3Region,
+		S3SecretName:        s3SecretName,
+		S3BackupInterval:    s3BackupInterval,
+		ImagePullSecrets:    imagePullSecrets,
+		WorkspacePluginSpec: workspacePluginSpec,
+		ControllerAPIURL:    controllerAPIURL,
 	}
 
 	restCfg, err := config.GetConfig()

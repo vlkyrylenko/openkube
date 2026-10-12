@@ -56,6 +56,15 @@ type Config struct {
 	S3SecretName     string
 	S3BackupInterval int
 	ImagePullSecrets []string
+
+	// WorkspacePluginSpec is an npm spec (e.g. "opencode-k8s-workspaces@0.2.0")
+	// injected into every workspace server via OPENCODE_CONFIG_CONTENT, so the
+	// openkube plugin — and thus project management — is available in all
+	// opencode clients: TUI, Web UI, IDE. Empty disables injection.
+	WorkspacePluginSpec string
+	// ControllerAPIURL is the in-cluster URL of this controller's API,
+	// handed to the plugin as OPENKUBE_HOST.
+	ControllerAPIURL string
 }
 
 // Manager handles workspace lifecycle operations.
@@ -194,6 +203,17 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 		envVars = append(envVars, corev1.EnvVar{Name: k, Value: v})
 	}
 
+	// Load the openkube plugin into the workspace's opencode server. The
+	// plugin registers project tools + slash commands, which every client of
+	// this server (TUI, Web UI, IDE) then exposes — the config is merged at
+	// startup and the npm package auto-installed by opencode's bun runtime.
+	if m.cfg.WorkspacePluginSpec != "" && m.cfg.ControllerAPIURL != "" {
+		envVars = append(envVars,
+			corev1.EnvVar{Name: "OPENKUBE_HOST", Value: m.cfg.ControllerAPIURL},
+			corev1.EnvVar{Name: "OPENCODE_CONFIG_CONTENT", Value: fmt.Sprintf(`{"plugin":[%q]}`, m.cfg.WorkspacePluginSpec)},
+		)
+	}
+
 	cpuReq, _ := resource.ParseQuantity(m.cfg.DefaultCPU)
 	memReq, _ := resource.ParseQuantity(m.cfg.DefaultMemory)
 	if req.Resources != nil {
@@ -223,6 +243,7 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 				aws s3 sync s3://` + m.cfg.S3Bucket + `/workspaces/` + name + ` /data \
 					--exclude "worktrees/*" \
 					--exclude "node_modules/*" \
+					--exclude "opencode/node_modules/*" \
 					--exclude "package.json" \
 					--exclude "bun.lock" \
 					--exclude "bin/*" \
@@ -342,6 +363,7 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 					aws s3 sync /data s3://` + m.cfg.S3Bucket + `/workspaces/` + name + ` \
 						--exclude "worktrees/*" \
 						--exclude "node_modules/*" \
+						--exclude "opencode/node_modules/*" \
 						--exclude "package.json" \
 						--exclude "bun.lock" \
 						--exclude "bin/*" \

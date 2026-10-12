@@ -7,6 +7,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 )
@@ -92,6 +93,61 @@ func TestProjectLifecycle(t *testing.T) {
 	}
 	if err := m.DeleteProject(ctx, "homelab", true); !stderrors.Is(err, ErrProjectNotFound) {
 		t.Fatalf("expected ErrProjectNotFound, got %v", err)
+	}
+}
+
+func TestWorkspacePluginInjection(t *testing.T) {
+	ctx := context.Background()
+
+	// With spec + URL configured, the opencode container must receive both
+	// env vars so the plugin (and project tools) load in the pod for all
+	// clients: TUI, Web UI, IDE.
+	c := fake.NewClientBuilder().WithScheme(testScheme(t)).Build()
+	m := NewManager(c, Config{
+		Namespace:           "opencode-workspaces",
+		WorkspaceHost:       "ws.test",
+		WorkspacePluginSpec: "opencode-k8s-workspaces@0.2.0",
+		ControllerAPIURL:    "http://opencode-k8s-controller.opencode.svc:3000",
+	})
+	if err := m.CreateWorkspace(ctx, &CreateWorkspaceInput{ID: "ws-inj", Name: "Inj", ProjectID: "p"}); err != nil {
+		t.Fatalf("create workspace: %v", err)
+	}
+
+	pod := &corev1.Pod{}
+	if err := c.Get(ctx, types.NamespacedName{Name: "ws-inj", Namespace: "opencode-workspaces"}, pod); err != nil {
+		t.Fatalf("get pod: %v", err)
+	}
+	envs := map[string]string{}
+	for _, ctr := range pod.Spec.Containers {
+		if ctr.Name != "opencode" {
+			continue
+		}
+		for _, e := range ctr.Env {
+			envs[e.Name] = e.Value
+		}
+	}
+	if envs["OPENKUBE_HOST"] != "http://opencode-k8s-controller.opencode.svc:3000" {
+		t.Fatalf("OPENKUBE_HOST not injected: %v", envs)
+	}
+	if envs["OPENCODE_CONFIG_CONTENT"] != `{"plugin":["opencode-k8s-workspaces@0.2.0"]}` {
+		t.Fatalf("OPENCODE_CONFIG_CONTENT not injected correctly: %q", envs["OPENCODE_CONFIG_CONTENT"])
+	}
+
+	// Without configuration, neither env var may appear.
+	m2 := testManager(t)
+	if err := m2.CreateWorkspace(ctx, &CreateWorkspaceInput{ID: "ws-plain", Name: "Plain"}); err != nil {
+		t.Fatalf("create plain workspace: %v", err)
+	}
+	pod2 := &corev1.Pod{}
+	if err := m2.client.Get(ctx, types.NamespacedName{Name: "ws-plain", Namespace: "opencode-workspaces"}, pod2); err != nil {
+		t.Fatalf("get plain pod: %v", err)
+	}
+	for _, ctr := range pod2.Spec.Containers {
+		for _, e := range ctr.Env {
+			if e.Name == "OPENKUBE_HOST" || e.Name == "OPENCODE_CONFIG_CONTENT" {
+				t.Fatalf("plugin env %q leaked into unconfigured workspace", e.Name)
+			}
+		}
 	}
 }
 

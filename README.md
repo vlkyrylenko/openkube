@@ -30,6 +30,8 @@ Environment variables:
 | `GATEWAY_SECTION` | `https` | Gateway listener section |
 | `DEFAULT_CPU` | `500m` | Default CPU request/limit per workspace |
 | `DEFAULT_MEMORY` | `512Mi` | Default memory request/limit per workspace |
+| `WORKSPACE_PLUGIN_SPEC` | *(empty)* | npm spec injected into every workspace server, e.g. `opencode-k8s-workspaces@0.2.0`. Empty disables injection |
+| `CONTROLLER_API_URL` | *(empty)* | In-cluster API URL given to workspaces as `OPENKUBE_HOST`, e.g. `http://opencode-k8s-controller.opencode.svc:3000` |
 
 ## API
 
@@ -114,7 +116,7 @@ Use the `opencode-k8s-workspaces` npm plugin to create workspaces from OpenCode:
 
 Then press `Ctrl+P`, type `warp`, and select **Kubernetes**.
 
-### Managing Projects from the TUI
+### Managing Projects from Any Client (TUI, Web UI, IDE)
 
 The same plugin registers project management, so you never need `curl`:
 
@@ -127,6 +129,26 @@ The same plugin registers project management, so you never need `curl`:
 The plugin also exposes `project_list`, `project_create`, and `project_delete`
 as agent tools, so natural language works too: *"add a project called
 terraform-cloud for my AWS workspaces"*.
+
+Plugins load into the opencode **server** process, so everything above is
+available in every client of that server — the TUI, the web UI served by a
+workspace pod, and the IDE extension. Two ways to get the plugin loaded:
+
+- **Desktop TUI** — put a loader file in `~/.config/opencode/plugins/` that
+  imports the plugin and passes `host`, or list it in `opencode.json`:
+  ```json
+  "plugin": [["opencode-k8s-workspaces", {"host": "https://opencode-controller.example.com"}]]
+  ```
+- **Inside workspace pods (web UI)** — set `WORKSPACE_PLUGIN_SPEC` and
+  `CONTROLLER_API_URL` on the controller deployment. Every new workspace pod
+  then receives `OPENCODE_CONFIG_CONTENT={"plugin":["<spec>"]}` and
+  `OPENKUBE_HOST=<url>`; opencode auto-installs the npm plugin at startup.
+
+The plugin resolves its API endpoint as: explicit `host` option → `OPENKUBE_HOST`
+env → error, so the in-pod path needs no config file at all.
+
+To publish a new plugin version, bump `packages/plugin/package.json` and run
+`npm publish` there (`bun run e2e` validates the hooks against a stub API first).
 
 Requires a controller build that includes the `/projects` API (>= the version
 shipped with PR #24).
