@@ -63,6 +63,15 @@ type Config struct {
 	ImagePullSecrets   []string
 	ProviderSecretName string
 
+	// SetupImage overrides the image used by the merged workspace-preflight
+	// init container. It must provide a POSIX sh plus git (when cloning)
+	// and the aws CLI (when S3 restore is configured). Defaults to the
+	// workspace image; the openkube toolbox image ships both tools.
+	SetupImage string
+
+	// GitDepth is passed to git clone as --depth. 0 clones full history.
+	GitDepth int
+
 	// ControllerAPIURL is the in-cluster URL of this controller's API
 	// (e.g. http://opencode-k8s-controller.opencode.svc:3000). When set,
 	// every workspace pod is seeded with the embedded openkube OpenCode
@@ -281,7 +290,7 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 
 	// When configured, tell the plugin which controller API to talk to. The
 	// plugin file itself is seeded into /data/opencode/plugins/ by the
-	// seed-openkube-plugin init container below; opencode auto-loads it, so
+	// workspace-preflight init container (podspec.go); opencode auto-loads it, so
 	// project tools/commands appear in every client (TUI, Web UI, IDE) of
 	// this workspace's server.
 	if m.cfg.ControllerAPIURL != "" {
