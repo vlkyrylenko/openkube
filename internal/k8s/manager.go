@@ -75,8 +75,11 @@ type Config struct {
 	// (env OPENKUBE_API_TOKEN). Empty leaves the API unauthenticated.
 	APIToken string
 	// APITokenSecretName, when set, supplies workspace pods' OPENKUBE_API_TOKEN
-	// via an optional secretKeyRef (key "token") instead of writing the plain
-	// value into the pod spec.
+	// via a required secretKeyRef (key "token") instead of writing the plain
+	// value into the pod spec. The secret MUST exist in the workspace
+	// namespace: pods then fail fast (CreateContainerConfigError) when it is
+	// missing, instead of booting without a credential and silently 401-ing
+	// every controller call.
 	APITokenSecretName string
 }
 
@@ -295,9 +298,11 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 	if m.cfg.ControllerAPIURL != "" {
 		envVars = append(envVars, corev1.EnvVar{Name: "OPENKUBE_HOST", Value: m.cfg.ControllerAPIURL})
 		// Give the in-pod plugin a credential for the controller API. When a
-		// secret name is provided the token is resolved at pod runtime and
-		// never written into the pod spec; otherwise fall back to the plain
-		// value (convenient for dev, visible via `kubectl get pod -o yaml`).
+		// secret name is provided the token is resolved at pod runtime (the
+		// ref is NOT optional: a missing secret must block pod start rather
+		// than let it boot credential-less into silent 401s) and never
+		// written into the pod spec; otherwise fall back to the plain value
+		// (convenient for dev, visible via `kubectl get pod -o yaml`).
 		if m.cfg.APITokenSecretName != "" {
 			envVars = append(envVars, corev1.EnvVar{
 				Name: "OPENKUBE_API_TOKEN",
@@ -305,7 +310,6 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 					SecretKeyRef: &corev1.SecretKeySelector{
 						LocalObjectReference: corev1.LocalObjectReference{Name: m.cfg.APITokenSecretName},
 						Key:                  "token",
-						Optional:             ptrTo(true),
 					},
 				},
 			})
