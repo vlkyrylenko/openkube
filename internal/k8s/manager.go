@@ -163,8 +163,15 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 	envVars := []corev1.EnvVar{
 		{Name: "PROJECT_ID", Value: req.ProjectID},
 		{Name: "OPENCODE_WORKSPACE_NAME", Value: req.Name},
+		// Full HOME/XDG contract: every mutable path opencode touches must
+		// live on the writable /data PVC. The toolbox image defaults these
+		// to /home/opencode; setting them explicitly keeps sessions working
+		// even if the pod profile ever becomes readOnlyRootFilesystem.
+		{Name: "HOME", Value: "/data"},
 		{Name: "XDG_DATA_HOME", Value: "/data"},
 		{Name: "XDG_CONFIG_HOME", Value: "/data"},
+		{Name: "XDG_STATE_HOME", Value: "/data"},
+		{Name: "XDG_CACHE_HOME", Value: "/data"},
 		{Name: "BROWSER", Value: "/bin/true"},
 		{Name: "PATH", Value: "/data:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"},
 	}
@@ -286,7 +293,10 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 			Name:       "opencode",
 			Image:      image,
 			Command:    []string{"sh", "-c"},
-			Args:       []string{"apk add --no-cache git && opencode serve --hostname 0.0.0.0 --log-level DEBUG --print-logs"},
+			// git is preinstalled in the toolbox image, which runs as uid 65532
+			// (apk would fail there and short-circuit the &&). Only fall back
+			// to apk for legacy/custom root-run images that lack git.
+			Args:       []string{"if ! command -v git >/dev/null 2>&1; then apk add --no-cache git || true; fi && opencode serve --hostname 0.0.0.0 --log-level DEBUG --print-logs"},
 			WorkingDir: "/workspace",
 			Env:        envVars,
 			Ports: []corev1.ContainerPort{
