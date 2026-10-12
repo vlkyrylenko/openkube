@@ -45,8 +45,10 @@ open for cluster probes. Recommended wiring:
 2. On the controller deployment set `OPENKUBE_API_TOKEN` (via `valueFrom`
    that secret) and `OPENKUBE_API_TOKEN_SECRET_NAME=openkube-api-token`
 3. Duplicate the secret into the workspace namespace (or use your
-   ExternalSecret pipeline, like `opencode-secrets`) so workspace pods get it
-   through the runtime `secretKeyRef`
+   ExternalSecret pipeline, like `opencode-secrets`) — the pod-side
+   `secretKeyRef` is **required**, so the secret must exist before the first
+   workspace pod starts; otherwise the pod fails fast with
+   `CreateContainerConfigError` instead of booting without a credential
 
 The bundled OpenCode plugin sends the header automatically — it reads the
 token from plugin options or the `OPENKUBE_API_TOKEN` env var, which the
