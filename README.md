@@ -42,6 +42,26 @@ Environment variables:
 | `WORKSPACE_SETUP_IMAGE` | *(workspace image)* | Image for the `workspace-preflight` init container. Must provide `sh`, plus `git` (when cloning) and the `aws` CLI (when S3 restore is configured). The bundled toolbox image ships both |
 | `WORKSPACE_GIT_DEPTH` | `1` | `git clone --depth` for new workspaces; `0` = full history (slower clone, but `git log`/`blame` work) |
 | `CONTROLLER_API_URL` | *(empty)* | In-cluster API URL, e.g. `http://opencode-k8s-controller.opencode.svc:3000`. When set, every workspace pod is seeded with the built-in OpenCode plugin and given this URL as `OPENKUBE_HOST` |
+| `OPENKUBE_API_TOKEN` | *(empty)* | Static bearer token required on all API requests (except `/health`). Empty = API unauthenticated |
+| `OPENKUBE_API_TOKEN_SECRET_NAME` | *(empty)* | Secret name (key `token`) used to hand workspace pods `OPENKUBE_API_TOKEN` at runtime instead of writing the plain value into pod specs |
+
+## Authentication
+
+When `OPENKUBE_API_TOKEN` is set, the API accepts only requests with
+`Authorization: Bearer <token>` (constant-time checked); `/health` remains
+open for cluster probes. Recommended wiring:
+
+1. Create a secret in the controller namespace:
+   `kubectl -n opencode create secret generic openkube-api-token --from-literal=token="$(openssl rand -hex 32)"`
+2. On the controller deployment set `OPENKUBE_API_TOKEN` (via `valueFrom`
+   that secret) and `OPENKUBE_API_TOKEN_SECRET_NAME=openkube-api-token`
+3. Duplicate the secret into the workspace namespace (or use your
+   ExternalSecret pipeline, like `opencode-secrets`) so workspace pods get it
+   through the runtime `secretKeyRef`
+
+The bundled OpenCode plugin sends the header automatically — it reads the
+token from plugin options or the `OPENKUBE_API_TOKEN` env var, which the
+controller injects into workspace pods for you.
 
 ## API
 

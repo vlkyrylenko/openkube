@@ -38,6 +38,8 @@ func main() {
 	imagePullSecrets := getEnvList("IMAGE_PULL_SECRETS")
 	providerSecretName := getEnv("PROVIDER_SECRET_NAME", "")
 	controllerAPIURL := getEnv("CONTROLLER_API_URL", "")
+	apiToken := getEnv("OPENKUBE_API_TOKEN", "")
+	apiTokenSecretName := getEnv("OPENKUBE_API_TOKEN_SECRET_NAME", "")
 	setupImage := getEnv("WORKSPACE_SETUP_IMAGE", "")
 	gitDepth, err := strconv.Atoi(getEnv("WORKSPACE_GIT_DEPTH", "1"))
 	if err != nil || gitDepth < 0 {
@@ -61,6 +63,8 @@ func main() {
 		ImagePullSecrets:   imagePullSecrets,
 		ProviderSecretName: providerSecretName,
 		ControllerAPIURL:   controllerAPIURL,
+		APIToken:           apiToken,
+		APITokenSecretName: apiTokenSecretName,
 		SetupImage:         setupImage,
 		GitDepth:           gitDepth,
 	}
@@ -149,6 +153,7 @@ func main() {
 		"workspaceHost", workspaceHost,
 		"ttlMinutes", ttlMinutes,
 		"gateway", fmt.Sprintf("%s/%s", gatewayNamespace, gatewayName),
+		"authEnabled", apiToken != "",
 	)
 
 	if err := server.ListenAndServe(); err != nil && err.Error() != "http: Server closed" {
