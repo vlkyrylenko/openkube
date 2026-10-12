@@ -1,10 +1,12 @@
 package api
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -32,6 +34,11 @@ func NewServer(manager *k8s.Manager, cfg k8s.Config, addr string) *Server {
 		manager: manager,
 		cfg:     cfg,
 	}
+
+	// Registered after CORS so OPTIONS preflight (handled inside
+	// corsMiddleware) short-circuits without credentials. /health stays
+	// public for kube readiness/liveness probes.
+	r.Use(s.authMiddleware)
 
 	r.Get("/health", s.handleHealth)
 	r.Route("/workspaces", func(r chi.Router) {
@@ -260,11 +267,36 @@ func writeError(w http.ResponseWriter, status int, message string) {
 	writeJSON(w, status, map[string]string{"error": message})
 }
 
+// authMiddleware enforces a static bearer token when OPENKUBE_API_TOKEN is
+// configured. With an empty token the API stays open (default, safe rollout).
+// /health is always public so kube probes keep working.
+func (s *Server) authMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.cfg.APIToken == "" || r.URL.Path == "/health" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		const prefix = "Bearer "
+		got := r.Header.Get("Authorization")
+		if !strings.HasPrefix(got, prefix) {
+			writeError(w, http.StatusUnauthorized, "missing bearer token")
+			return
+		}
+		provided := strings.TrimPrefix(got, prefix)
+		if subtle.ConstantTimeCompare([]byte(provided), []byte(s.cfg.APIToken)) != 1 {
+			slog.Warn("unauthorized request", "path", r.URL.Path, "remote", r.RemoteAddr)
+			writeError(w, http.StatusUnauthorized, "invalid token")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func corsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
 		if r.Method == "OPTIONS" {
 			w.WriteHeader(http.StatusOK)
 			return
