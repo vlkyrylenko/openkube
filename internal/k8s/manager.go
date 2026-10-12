@@ -14,8 +14,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
-	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 )
 
 const (
@@ -30,21 +30,21 @@ var nonDNS = regexp.MustCompile(`[^a-z0-9\-.]`)
 
 // Config holds controller configuration.
 type Config struct {
-	Namespace              string
-	WorkspaceHost          string
-	TTLMinutes             int
-	Image                  string
-	GatewayName            string
-	GatewayNamespace       string
-	GatewaySection         string
-	DefaultCPU             string
-	DefaultMemory          string
-	S3Bucket               string
-	S3Region               string
-	S3SecretName           string
-	S3BackupInterval       int
-	ImagePullSecrets       []string
-	ProviderSecretName     string
+	Namespace          string
+	WorkspaceHost      string
+	TTLMinutes         int
+	Image              string
+	GatewayName        string
+	GatewayNamespace   string
+	GatewaySection     string
+	DefaultCPU         string
+	DefaultMemory      string
+	S3Bucket           string
+	S3Region           string
+	S3SecretName       string
+	S3BackupInterval   int
+	ImagePullSecrets   []string
+	ProviderSecretName string
 }
 
 // Manager handles workspace lifecycle operations.
@@ -290,9 +290,9 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 
 	containers := []corev1.Container{
 		{
-			Name:       "opencode",
-			Image:      image,
-			Command:    []string{"sh", "-c"},
+			Name:    "opencode",
+			Image:   image,
+			Command: []string{"sh", "-c"},
 			// git is preinstalled in the toolbox image, which runs as uid 65532
 			// (apk would fail there and short-circuit the &&). Only fall back
 			// to apk for legacy/custom root-run images that lack git.
