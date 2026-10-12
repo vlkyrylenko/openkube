@@ -99,41 +99,74 @@ func TestProjectLifecycle(t *testing.T) {
 func TestWorkspacePluginInjection(t *testing.T) {
 	ctx := context.Background()
 
-	// With spec + URL configured, the opencode container must receive both
-	// env vars so the plugin (and project tools) load in the pod for all
-	// clients: TUI, Web UI, IDE.
+	// With CONTROLLER_API_URL configured, the ConfigMap must contain the
+	// embedded plugin files, and pods must reference it.
 	c := fake.NewClientBuilder().WithScheme(testScheme(t)).Build()
 	m := NewManager(c, Config{
-		Namespace:           "opencode-workspaces",
-		WorkspaceHost:       "ws.test",
-		WorkspacePluginSpec: "opencode-k8s-workspaces@0.2.0",
-		ControllerAPIURL:    "http://opencode-k8s-controller.example.svc:3000",
+		Namespace:        "opencode-workspaces",
+		WorkspaceHost:    "ws.test",
+		ControllerAPIURL: "http://opencode-k8s-controller.example.svc:3000",
 	})
+	if err := m.EnsurePluginConfigMap(ctx); err != nil {
+		t.Fatalf("ensure plugin configmap: %v", err)
+	}
+
+	cm := &corev1.ConfigMap{}
+	if err := c.Get(ctx, types.NamespacedName{Name: pluginConfigMapName, Namespace: "opencode-workspaces"}, cm); err != nil {
+		t.Fatalf("get plugin configmap: %v", err)
+	}
+	for _, key := range []string{"index.ts", "types.ts", "package.json"} {
+		if cm.Data[key] == "" {
+			t.Fatalf("plugin configmap missing embedded file %q", key)
+		}
+	}
+
 	if err := m.CreateWorkspace(ctx, &CreateWorkspaceInput{ID: "ws-inj", Name: "Inj", ProjectID: "p"}); err != nil {
 		t.Fatalf("create workspace: %v", err)
 	}
-
 	pod := &corev1.Pod{}
 	if err := c.Get(ctx, types.NamespacedName{Name: "ws-inj", Namespace: "opencode-workspaces"}, pod); err != nil {
 		t.Fatalf("get pod: %v", err)
 	}
-	envs := map[string]string{}
+
+	var host string
 	for _, ctr := range pod.Spec.Containers {
 		if ctr.Name != "opencode" {
 			continue
 		}
 		for _, e := range ctr.Env {
-			envs[e.Name] = e.Value
+			if e.Name == "OPENKUBE_HOST" {
+				host = e.Value
+			}
+			if e.Name == "OPENCODE_CONFIG_CONTENT" {
+				t.Fatal("npm-based OPENCODE_CONFIG_CONTENT injection must be gone")
+			}
 		}
 	}
-	if envs["OPENKUBE_HOST"] != "http://opencode-k8s-controller.example.svc:3000" {
-		t.Fatalf("OPENKUBE_HOST not injected: %v", envs)
-	}
-	if envs["OPENCODE_CONFIG_CONTENT"] != `{"plugin":["opencode-k8s-workspaces@0.2.0"]}` {
-		t.Fatalf("OPENCODE_CONFIG_CONTENT not injected correctly: %q", envs["OPENCODE_CONFIG_CONTENT"])
+	if host != "http://opencode-k8s-controller.example.svc:3000" {
+		t.Fatalf("OPENKUBE_HOST not injected: %q", host)
 	}
 
-	// Without configuration, neither env var may appear.
+	seeded := false
+	for _, ic := range pod.Spec.InitContainers {
+		if ic.Name == "seed-openkube-plugin" {
+			seeded = true
+		}
+	}
+	if !seeded {
+		t.Fatalf("seed init container missing: %v", pod.Spec.InitContainers)
+	}
+	vol := false
+	for _, v := range pod.Spec.Volumes {
+		if v.Name == "openkube-plugin" && v.ConfigMap != nil && v.ConfigMap.Name == pluginConfigMapName {
+			vol = true
+		}
+	}
+	if !vol {
+		t.Fatal("plugin ConfigMap volume missing")
+	}
+
+	// Without configuration: no env, no seed container, no volume.
 	m2 := testManager(t)
 	if err := m2.CreateWorkspace(ctx, &CreateWorkspaceInput{ID: "ws-plain", Name: "Plain"}); err != nil {
 		t.Fatalf("create plain workspace: %v", err)
@@ -144,9 +177,14 @@ func TestWorkspacePluginInjection(t *testing.T) {
 	}
 	for _, ctr := range pod2.Spec.Containers {
 		for _, e := range ctr.Env {
-			if e.Name == "OPENKUBE_HOST" || e.Name == "OPENCODE_CONFIG_CONTENT" {
-				t.Fatalf("plugin env %q leaked into unconfigured workspace", e.Name)
+			if e.Name == "OPENKUBE_HOST" {
+				t.Fatal("OPENKUBE_HOST leaked into unconfigured workspace")
 			}
+		}
+	}
+	for _, ic := range pod2.Spec.InitContainers {
+		if ic.Name == "seed-openkube-plugin" {
+			t.Fatal("seed container leaked into unconfigured workspace")
 		}
 	}
 }

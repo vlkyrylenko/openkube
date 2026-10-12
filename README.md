@@ -30,8 +30,7 @@ Environment variables:
 | `GATEWAY_SECTION` | `https` | Gateway listener section |
 | `DEFAULT_CPU` | `500m` | Default CPU request/limit per workspace |
 | `DEFAULT_MEMORY` | `512Mi` | Default memory request/limit per workspace |
-| `WORKSPACE_PLUGIN_SPEC` | *(empty)* | npm spec injected into every workspace server, e.g. `opencode-k8s-workspaces@0.2.0`. Empty disables injection |
-| `CONTROLLER_API_URL` | *(empty)* | In-cluster API URL given to workspaces as `OPENKUBE_HOST`, e.g. `http://opencode-k8s-controller.example.svc:3000` |
+| `CONTROLLER_API_URL` | *(empty)* | In-cluster API URL, e.g. `http://opencode-k8s-controller.example.svc:3000`. When set, every workspace pod is seeded with the built-in OpenCode plugin and given this URL as `OPENKUBE_HOST` |
 
 ## API
 
@@ -134,21 +133,21 @@ Plugins load into the opencode **server** process, so everything above is
 available in every client of that server — the TUI, the web UI served by a
 workspace pod, and the IDE extension. Two ways to get the plugin loaded:
 
-- **Desktop TUI** — put a loader file in `~/.config/opencode/plugins/` that
-  imports the plugin and passes `host`, or list it in `opencode.json`:
-  ```json
-  "plugin": [["opencode-k8s-workspaces", {"host": "https://opencode-controller.example.com"}]]
-  ```
-- **Inside workspace pods (web UI)** — set `WORKSPACE_PLUGIN_SPEC` and
-  `CONTROLLER_API_URL` on the controller deployment. Every new workspace pod
-  then receives `OPENCODE_CONFIG_CONTENT={"plugin":["<spec>"]}` and
-  `OPENKUBE_HOST=<url>`; opencode auto-installs the npm plugin at startup.
+- **Desktop TUI** — drop a loader file in `~/.config/opencode/plugins/` that
+  imports `packages/plugin/src/index.ts` and passes your controller `host`
+- **Inside workspace pods (Web UI)** — set `CONTROLLER_API_URL` on the
+  controller deployment. The controller embeds the plugin sources
+  (`packages/plugin`), keeps them in a ConfigMap called `openkube-plugin`,
+  and every workspace pod seeds them into its opencode config directory at
+  startup with `OPENKUBE_HOST` pointing back at the controller. opencode
+  auto-loads the plugin — no npm package, no custom image required
 
 The plugin resolves its API endpoint as: explicit `host` option → `OPENKUBE_HOST`
 env → error, so the in-pod path needs no config file at all.
 
-To publish a new plugin version, bump `packages/plugin/package.json` and run
-`npm publish` there (`bun run e2e` validates the hooks against a stub API first).
+> Note: the plugin sources in this repo are the ones the controller seeds.
+> The third-party `opencode-k8s-workspaces` npm package is **not** used by
+> workspace pods and may lag behind.
 
 Requires a controller build that includes the `/projects` API (>= the version
 shipped with PR #24).
