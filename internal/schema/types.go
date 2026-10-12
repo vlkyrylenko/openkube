@@ -35,6 +35,22 @@ type WorkspaceResponse struct {
 	CreatedAt     time.Time `json:"createdAt"`
 }
 
+// CreateProjectRequest is the JSON body for POST /projects.
+// ID is optional: when empty it is derived from Name.
+type CreateProjectRequest struct {
+	ID          string `json:"id,omitempty"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+}
+
+// ProjectResponse is returned by GET /projects and GET /projects/:id.
+type ProjectResponse struct {
+	ID          string    `json:"id"`
+	Name        string    `json:"name"`
+	Description string    `json:"description,omitempty"`
+	CreatedAt   time.Time `json:"createdAt"`
+}
+
 // HealthResponse is returned by GET /health.
 type HealthResponse struct {
 	Status        string `json:"status"`

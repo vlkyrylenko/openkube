@@ -8,3 +8,6 @@
 vendor/
 .idea/
 .vscode/
+
+# node
+node_modules/

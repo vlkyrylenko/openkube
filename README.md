@@ -30,6 +30,7 @@ Environment variables:
 | `GATEWAY_SECTION` | `https` | Gateway listener section |
 | `DEFAULT_CPU` | `500m` | Default CPU request/limit per workspace |
 | `DEFAULT_MEMORY` | `512Mi` | Default memory request/limit per workspace |
+| `CONTROLLER_API_URL` | *(empty)* | In-cluster API URL, e.g. `http://opencode-k8s-controller.opencode.svc:3000`. When set, every workspace pod is seeded with the built-in OpenCode plugin and given this URL as `OPENKUBE_HOST` |
 
 ## API
 
@@ -54,7 +55,7 @@ Create a new workspace.
 
 ### GET /workspaces
 
-List all workspaces.
+List all workspaces. Supports `?projectID=<id>` to filter by project.
 
 ### GET /workspaces/:id
 
@@ -63,6 +64,37 @@ Get workspace status.
 ### DELETE /workspaces/:id
 
 Delete a workspace.
+
+### Projects
+
+Projects are a lightweight index for grouping workspaces. OpenCode itself
+identifies a project by its directory (via the `.git/opencode` marker file
+that the controller writes into the workspace); the API here just remembers
+which project IDs/names exist so they can be listed before any workspace is
+running. Projects are stored as ConfigMaps (`project-<id>`) in the workspace
+namespace.
+
+#### POST /projects
+
+```json
+{
+  "id": "homelab",
+  "name": "Homelab",
+  "description": "infra repos"
+}
+```
+
+`id` is optional — derived from `name` when omitted. Returns `409` if the
+project already exists.
+
+#### GET /projects / GET /projects/:id
+
+List projects / fetch one project.
+
+#### DELETE /projects/:id
+
+Delete a project. Refuses with `409` while workspaces still reference it;
+add `?force=true` to delete anyway.
 
 ## OpenCode Plugin
 
@@ -82,6 +114,43 @@ Use the `opencode-k8s-workspaces` npm plugin to create workspaces from OpenCode:
 ```
 
 Then press `Ctrl+P`, type `warp`, and select **Kubernetes**.
+
+### Managing Projects from Any Client (TUI, Web UI, IDE)
+
+The same plugin registers project management, so you never need `curl`:
+
+| Slash command | What it does |
+|---|---|
+| `/projects` | List registered projects |
+| `/project-add <name> [description]` | Register a new project (id derived from name) |
+| `/project-remove <id>` | Delete a project (asks before forcing if workspaces are attached) |
+
+The plugin also exposes `project_list`, `project_create`, and `project_delete`
+as agent tools, so natural language works too: *"add a project called
+terraform-cloud for my AWS workspaces"*.
+
+Plugins load into the opencode **server** process, so everything above is
+available in every client of that server — the TUI, the web UI served by a
+workspace pod, and the IDE extension. Two ways to get the plugin loaded:
+
+- **Desktop TUI** — drop a loader file in `~/.config/opencode/plugins/` that
+  imports `packages/plugin/src/index.ts` and passes your controller `host`
+- **Inside workspace pods (Web UI)** — set `CONTROLLER_API_URL` on the
+  controller deployment. The controller embeds the plugin sources
+  (`packages/plugin`), keeps them in a ConfigMap called `openkube-plugin`,
+  and every workspace pod seeds them into its opencode config directory at
+  startup with `OPENKUBE_HOST` pointing back at the controller. opencode
+  auto-loads the plugin — no npm package, no custom image required
+
+The plugin resolves its API endpoint as: explicit `host` option → `OPENKUBE_HOST`
+env → error, so the in-pod path needs no config file at all.
+
+> Note: the plugin sources in this repo are the ones the controller seeds.
+> The third-party `opencode-k8s-workspaces` npm package is **not** used by
+> workspace pods and may lag behind.
+
+Requires a controller build that includes the `/projects` API (>= the version
+shipped with PR #24).
 
 ### Git Clone Credentials
 

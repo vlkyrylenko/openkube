@@ -2,12 +2,14 @@ package k8s
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
 	"log/slog"
 	"regexp"
 	"strings"
 	"time"
 
+	pluginfs "github.com/vlkyrylenko/openkube/packages/plugin"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -21,12 +23,27 @@ import (
 const (
 	labelManagedBy      = "app.kubernetes.io/managed-by"
 	labelWorkspaceID    = "opencode.ai/workspace-id"
+	labelProjectID      = "opencode.ai/project-id"
+	labelWorkspaceName  = "opencode.ai/workspace-name"
+	labelResourceKind   = "opencode.ai/kind"
+	kindProject         = "project"
+	kindPluginSeed      = "plugin-seed"
 	annotationExpiresAt = "opencode.ai/expires-at"
 	annotationCreatedAt = "opencode.ai/created-at"
 	managerValue        = "opencode-k8s-controller"
+
+	// ConfigMap holding the OpenCode plugin files embedded in this binary.
+	pluginConfigMapName = "openkube-plugin"
 )
 
 var nonDNS = regexp.MustCompile(`[^a-z0-9\-.]`)
+
+// Project-related sentinel errors for API-level mapping.
+var (
+	ErrProjectExists   = stderrors.New("project already exists")
+	ErrProjectNotFound = stderrors.New("project not found")
+	ErrProjectInUse    = stderrors.New("project has attached workspaces")
+)
 
 // Config holds controller configuration.
 type Config struct {
@@ -45,6 +62,14 @@ type Config struct {
 	S3BackupInterval   int
 	ImagePullSecrets   []string
 	ProviderSecretName string
+
+	// ControllerAPIURL is the in-cluster URL of this controller's API
+	// (e.g. http://opencode-k8s-controller.opencode.svc:3000). When set,
+	// every workspace pod is seeded with the embedded openkube OpenCode
+	// plugin (from packages/plugin, via a ConfigMap) and receives this URL
+	// as OPENKUBE_HOST — so project tools and slash commands are available
+	// in every opencode client: TUI, Web UI, IDE. Empty disables seeding.
+	ControllerAPIURL string
 }
 
 // Manager handles workspace lifecycle operations.
@@ -86,6 +111,54 @@ func (m *Manager) EnsureNamespace(ctx context.Context) error {
 		},
 	}
 	return m.client.Create(ctx, ns)
+}
+
+// EnsurePluginConfigMap keeps the openkube-plugin ConfigMap in sync with the
+// plugin sources embedded in this controller binary, so workspace pods always
+// run the plugin version that matches the controller that created them.
+func (m *Manager) EnsurePluginConfigMap(ctx context.Context) error {
+	data := map[string]string{}
+	for _, f := range []struct{ key, path string }{
+		{"index.ts", "src/index.ts"},
+		{"types.ts", "src/types.ts"},
+		{"package.json", "pod-package.json"},
+	} {
+		b, err := pluginfs.Files.ReadFile(f.path)
+		if err != nil {
+			return fmt.Errorf("read embedded plugin file %s: %w", f.path, err)
+		}
+		data[f.key] = string(b)
+	}
+
+	labels := map[string]string{
+		labelManagedBy:    managerValue,
+		labelResourceKind: kindPluginSeed,
+	}
+
+	existing := &corev1.ConfigMap{}
+	err := m.client.Get(ctx, types.NamespacedName{Name: pluginConfigMapName, Namespace: m.cfg.Namespace}, existing)
+	if errors.IsNotFound(err) {
+		cm := &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      pluginConfigMapName,
+				Namespace: m.cfg.Namespace,
+				Labels:    labels,
+			},
+			Data: data,
+		}
+		return m.client.Create(ctx, cm)
+	}
+	if err != nil {
+		return fmt.Errorf("get plugin configmap: %w", err)
+	}
+	existing.Data = data
+	if existing.Labels == nil {
+		existing.Labels = map[string]string{}
+	}
+	for k, v := range labels {
+		existing.Labels[k] = v
+	}
+	return m.client.Update(ctx, existing)
 }
 
 func (m *Manager) labels(id string) map[string]string {
@@ -150,8 +223,19 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 	}
 
 	labels := m.labels(req.ID)
+	if req.ProjectID != "" {
+		// Sanitize so the label value is always valid; raw value is kept
+		// in the annotation below and preferred on reads.
+		labels[labelProjectID] = SanitizeName(req.ProjectID)
+	}
 	annotations := map[string]string{
 		annotationCreatedAt: time.Now().UTC().Format(time.RFC3339),
+	}
+	if req.ProjectID != "" {
+		annotations[labelProjectID] = req.ProjectID
+	}
+	if req.Name != "" {
+		annotations[labelWorkspaceName] = req.Name
 	}
 	if exp := m.expiresAt(); exp != "" {
 		annotations[annotationExpiresAt] = exp
@@ -192,6 +276,15 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 		})
 	}
 
+	// When configured, tell the plugin which controller API to talk to. The
+	// plugin file itself is seeded into /data/opencode/plugins/ by the
+	// seed-openkube-plugin init container below; opencode auto-loads it, so
+	// project tools/commands appear in every client (TUI, Web UI, IDE) of
+	// this workspace's server.
+	if m.cfg.ControllerAPIURL != "" {
+		envVars = append(envVars, corev1.EnvVar{Name: "OPENKUBE_HOST", Value: m.cfg.ControllerAPIURL})
+	}
+
 	cpuReq, _ := resource.ParseQuantity(m.cfg.DefaultCPU)
 	memReq, _ := resource.ParseQuantity(m.cfg.DefaultMemory)
 	if req.Resources != nil {
@@ -221,6 +314,9 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 				aws s3 sync s3://` + m.cfg.S3Bucket + `/workspaces/` + name + ` /data \
 					--exclude "worktrees/*" \
 					--exclude "node_modules/*" \
+					--exclude "opencode/node_modules/*" \
+					--exclude "opencode/plugins/*" \
+					--exclude "opencode/package.json" \
 					--exclude "package.json" \
 					--exclude "bun.lock" \
 					--exclude "bin/*" \
@@ -288,6 +384,30 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 		VolumeMounts: []corev1.VolumeMount{{Name: "workspace", MountPath: "/workspace"}},
 	})
 
+	if m.cfg.ControllerAPIURL != "" {
+		initContainers = append(initContainers, corev1.Container{
+			Name:            "seed-openkube-plugin",
+			Image:           image,
+			ImagePullPolicy: corev1.PullIfNotPresent,
+			Command:         []string{"sh", "-c"},
+			// The plugin TS files come from the openkube-plugin ConfigMap,
+			// which the controller keeps in sync with its own embedded copy.
+			// opencode runs `bun install` against the config-dir package.json
+			// at startup, so @opencode-ai/plugin resolves for the plugin.
+			Args: []string{`
+				set -e
+				mkdir -p /data/opencode/plugins
+				cp -f /seed/index.ts /data/opencode/plugins/openkube.ts
+				cp -f /seed/types.ts /data/opencode/plugins/types.ts
+				[ -f /data/opencode/package.json ] || cp /seed/package.json /data/opencode/package.json
+			`},
+			VolumeMounts: []corev1.VolumeMount{
+				{Name: "data", MountPath: "/data"},
+				{Name: "openkube-plugin", MountPath: "/seed", ReadOnly: true},
+			},
+		})
+	}
+
 	containers := []corev1.Container{
 		{
 			Name:    "opencode",
@@ -348,6 +468,9 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 					aws s3 sync /data s3://` + m.cfg.S3Bucket + `/workspaces/` + name + ` \
 						--exclude "worktrees/*" \
 						--exclude "node_modules/*" \
+						--exclude "opencode/node_modules/*" \
+						--exclude "opencode/plugins/*" \
+						--exclude "opencode/package.json" \
 						--exclude "package.json" \
 						--exclude "bun.lock" \
 						--exclude "bin/*" \
@@ -396,6 +519,16 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 	volumes := []corev1.Volume{
 		{Name: "workspace", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
 		{Name: "data", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+	}
+	if m.cfg.ControllerAPIURL != "" {
+		volumes = append(volumes, corev1.Volume{
+			Name: "openkube-plugin",
+			VolumeSource: corev1.VolumeSource{
+				ConfigMap: &corev1.ConfigMapVolumeSource{
+					LocalObjectReference: corev1.LocalObjectReference{Name: pluginConfigMapName},
+				},
+			},
+		})
 	}
 
 	pod := &corev1.Pod{
@@ -601,8 +734,8 @@ func (m *Manager) GetWorkspace(ctx context.Context, id string) (*WorkspaceState,
 
 	return &WorkspaceState{
 		ID:            id,
-		Name:          pod.Labels["opencode.ai/workspace-name"],
-		ProjectID:     pod.Labels["opencode.ai/project-id"],
+		Name:          firstNonEmpty(pod.Annotations[labelWorkspaceName], pod.Labels[labelWorkspaceName]),
+		ProjectID:     firstNonEmpty(pod.Annotations[labelProjectID], pod.Labels[labelProjectID]),
 		Status:        status,
 		URL:           url,
 		FailureReason: failureReason,
@@ -646,8 +779,8 @@ func (m *Manager) ListWorkspaces(ctx context.Context) ([]WorkspaceState, error) 
 
 		result = append(result, WorkspaceState{
 			ID:            id,
-			Name:          pod.Labels["opencode.ai/workspace-name"],
-			ProjectID:     pod.Labels["opencode.ai/project-id"],
+			Name:          firstNonEmpty(pod.Annotations[labelWorkspaceName], pod.Labels[labelWorkspaceName]),
+			ProjectID:     firstNonEmpty(pod.Annotations[labelProjectID], pod.Labels[labelProjectID]),
 			Status:        status,
 			URL:           url,
 			FailureReason: failureReason,
@@ -779,6 +912,158 @@ func readFailureReason(pod *corev1.Pod) string {
 	return ""
 }
 
+// ProjectState is the internal representation of a project.
+type ProjectState struct {
+	ID          string
+	Name        string
+	Description string
+	CreatedAt   time.Time
+}
+
+// projectConfigMapName maps a project ID to its ConfigMap name.
+func projectConfigMapName(id string) string {
+	return "project-" + SanitizeName(id)
+}
+
+func projectLabels(id string) map[string]string {
+	return map[string]string{
+		labelManagedBy:    managerValue,
+		labelProjectID:    SanitizeName(id),
+		labelResourceKind: kindProject,
+	}
+}
+
+// CreateProject stores a new project as a ConfigMap in the workspace namespace.
+func (m *Manager) CreateProject(ctx context.Context, id, name, description string) (*ProjectState, error) {
+	if id == "" {
+		id = SanitizeName(name)
+	}
+	if SanitizeName(id) == "" {
+		return nil, fmt.Errorf("project id %q is not usable as a name", id)
+	}
+
+	createdAt := time.Now().UTC()
+	cm := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        projectConfigMapName(id),
+			Namespace:   m.cfg.Namespace,
+			Labels:      projectLabels(id),
+			Annotations: map[string]string{labelProjectID: id},
+		},
+		Data: map[string]string{
+			"id":          id,
+			"name":        name,
+			"description": description,
+			"createdAt":   createdAt.Format(time.RFC3339),
+		},
+	}
+
+	err := m.client.Create(ctx, cm)
+	if err != nil {
+		if errors.IsAlreadyExists(err) {
+			return nil, fmt.Errorf("project %q: %w", id, ErrProjectExists)
+		}
+		return nil, fmt.Errorf("create project configmap: %w", err)
+	}
+
+	slog.Info("project created", "id", id, "name", name)
+	return &ProjectState{ID: id, Name: name, Description: description, CreatedAt: createdAt}, nil
+}
+
+// GetProject returns a project by ID, or nil if it does not exist.
+func (m *Manager) GetProject(ctx context.Context, id string) (*ProjectState, error) {
+	cm := &corev1.ConfigMap{}
+	err := m.client.Get(ctx, types.NamespacedName{
+		Name:      projectConfigMapName(id),
+		Namespace: m.cfg.Namespace,
+	}, cm)
+	if err != nil {
+		if errors.IsNotFound(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("get project configmap: %w", err)
+	}
+	return projectFromConfigMap(cm), nil
+}
+
+// ListProjects returns all managed projects.
+func (m *Manager) ListProjects(ctx context.Context) ([]ProjectState, error) {
+	cmList := &corev1.ConfigMapList{}
+	err := m.client.List(ctx, cmList,
+		client.InNamespace(m.cfg.Namespace),
+		client.MatchingLabels{labelManagedBy: managerValue, labelResourceKind: kindProject},
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list project configmaps: %w", err)
+	}
+
+	result := make([]ProjectState, 0, len(cmList.Items))
+	for i := range cmList.Items {
+		p := projectFromConfigMap(&cmList.Items[i])
+		if p != nil {
+			result = append(result, *p)
+		}
+	}
+	return result, nil
+}
+
+// DeleteProject removes a project. It refuses to delete projects that still
+// have workspaces attached unless force is set.
+func (m *Manager) DeleteProject(ctx context.Context, id string, force bool) error {
+	if !force {
+		wss, err := m.ListWorkspaces(ctx)
+		if err != nil {
+			return fmt.Errorf("list workspaces: %w", err)
+		}
+		for _, ws := range wss {
+			if ws.ProjectID == id {
+				return fmt.Errorf("project %q still has workspace %q attached: %w", id, ws.ID, ErrProjectInUse)
+			}
+		}
+	}
+
+	cm := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: projectConfigMapName(id), Namespace: m.cfg.Namespace},
+	}
+	if err := m.client.Delete(ctx, cm); err != nil {
+		if errors.IsNotFound(err) {
+			return fmt.Errorf("project %q: %w", id, ErrProjectNotFound)
+		}
+		return fmt.Errorf("delete project configmap: %w", err)
+	}
+	slog.Info("project deleted", "id", id)
+	return nil
+}
+
+// projectFromConfigMap decodes a project ConfigMap; nil when malformed.
+func projectFromConfigMap(cm *corev1.ConfigMap) *ProjectState {
+	id := cm.Data["id"]
+	if id == "" {
+		return nil
+	}
+	createdAt := cm.CreationTimestamp.Time
+	if s := cm.Data["createdAt"]; s != "" {
+		if t, err := time.Parse(time.RFC3339, s); err == nil {
+			createdAt = t
+		}
+	}
+	return &ProjectState{
+		ID:          id,
+		Name:        cm.Data["name"],
+		Description: cm.Data["description"],
+		CreatedAt:   createdAt,
+	}
+}
+
 func ptrTo[T any](v T) *T {
 	return &v
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
 }
