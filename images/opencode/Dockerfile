@@ -53,4 +53,21 @@ RUN curl -fsSL -o /tmp/terraform.zip \
   && terraform version \
   && gh --version
 
+# The base image runs as 65532 with HOME=/, which breaks opencode's state
+# dir (~/.local/share) when the image is used standalone. Give it a real,
+# writable home. The controller overrides XDG_* via pod env (see
+# internal/k8s/manager.go), so cluster behaviour is unchanged.
+ENV HOME=/home/opencode \
+    XDG_DATA_HOME=/home/opencode/.local/share \
+    XDG_CONFIG_HOME=/home/opencode/.config \
+    XDG_CACHE_HOME=/home/opencode/.cache \
+    XDG_STATE_HOME=/home/opencode/.local/state \
+    BROWSER=/bin/true
+RUN mkdir -p \
+      /home/opencode/.local/share \
+      /home/opencode/.local/state \
+      /home/opencode/.config \
+      /home/opencode/.cache \
+  && chown -R 65532:65532 /home/opencode
+
 USER 65532:65532
