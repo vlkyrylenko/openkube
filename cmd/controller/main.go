@@ -39,21 +39,21 @@ func main() {
 	providerSecretName := getEnv("PROVIDER_SECRET_NAME", "")
 
 	cfg := k8s.Config{
-		Namespace:              namespace,
-		WorkspaceHost:          workspaceHost,
-		TTLMinutes:             ttlMinutes,
-		Image:                  defaultImage,
-		GatewayName:            gatewayName,
-		GatewayNamespace:       gatewayNamespace,
-		GatewaySection:         gatewaySection,
-		DefaultCPU:             defaultCPU,
-		DefaultMemory:          defaultMemory,
-		S3Bucket:               s3Bucket,
-		S3Region:               s3Region,
-		S3SecretName:           s3SecretName,
-		S3BackupInterval:       s3BackupInterval,
-		ImagePullSecrets:       imagePullSecrets,
-		ProviderSecretName:     providerSecretName,
+		Namespace:          namespace,
+		WorkspaceHost:      workspaceHost,
+		TTLMinutes:         ttlMinutes,
+		Image:              defaultImage,
+		GatewayName:        gatewayName,
+		GatewayNamespace:   gatewayNamespace,
+		GatewaySection:     gatewaySection,
+		DefaultCPU:         defaultCPU,
+		DefaultMemory:      defaultMemory,
+		S3Bucket:           s3Bucket,
+		S3Region:           s3Region,
+		S3SecretName:       s3SecretName,
+		S3BackupInterval:   s3BackupInterval,
+		ImagePullSecrets:   imagePullSecrets,
+		ProviderSecretName: providerSecretName,
 	}
 
 	restCfg, err := config.GetConfig()
@@ -63,8 +63,14 @@ func main() {
 	}
 
 	scheme := runtime.NewScheme()
-	corev1.AddToScheme(scheme)
-	gatewayv1.Install(scheme)
+	if err := corev1.AddToScheme(scheme); err != nil {
+		slog.Error("failed to register core v1 in scheme", "error", err)
+		os.Exit(1)
+	}
+	if err := gatewayv1.Install(scheme); err != nil {
+		slog.Error("failed to register gateway v1 in scheme", "error", err)
+		os.Exit(1)
+	}
 
 	c, err := client.New(restCfg, client.Options{Scheme: scheme})
 	if err != nil {
