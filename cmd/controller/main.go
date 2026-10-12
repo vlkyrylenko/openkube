@@ -37,6 +37,7 @@ func main() {
 	s3BackupInterval, _ := strconv.Atoi(getEnv("S3_BACKUP_INTERVAL", "300"))
 	imagePullSecrets := getEnvList("IMAGE_PULL_SECRETS")
 	providerSecretName := getEnv("PROVIDER_SECRET_NAME", "")
+	controllerAPIURL := getEnv("CONTROLLER_API_URL", "")
 
 	cfg := k8s.Config{
 		Namespace:          namespace,
@@ -54,6 +55,7 @@ func main() {
 		S3BackupInterval:   s3BackupInterval,
 		ImagePullSecrets:   imagePullSecrets,
 		ProviderSecretName: providerSecretName,
+		ControllerAPIURL:   controllerAPIURL,
 	}
 
 	restCfg, err := config.GetConfig()
@@ -86,6 +88,14 @@ func main() {
 	if err := mgr.EnsureNamespace(ctx); err != nil {
 		slog.Error("failed to ensure namespace", "error", err)
 		os.Exit(1)
+	}
+
+	if controllerAPIURL != "" {
+		if err := mgr.EnsurePluginConfigMap(ctx); err != nil {
+			slog.Error("failed to seed openkube plugin configmap", "error", err)
+			os.Exit(1)
+		}
+		slog.Info("workspace plugin seeding enabled", "controllerURL", controllerAPIURL)
 	}
 
 	if ttlMinutes > 0 {
