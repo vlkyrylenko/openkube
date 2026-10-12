@@ -2,7 +2,7 @@ name: Build and Push OpenCode Image
 
 on:
   push:
-    branches: [master, feat/opencode-image] # NOTE: drop the feature branch here before/at merge
+    branches: [master]
     tags: ['v*']
     paths:
       - 'images/opencode/**'
