@@ -7,6 +7,10 @@ on:
     paths:
       - 'images/opencode/**'
       - '.github/workflows/build-opencode.yml'
+  pull_request:
+    paths:
+      - 'images/opencode/**'
+      - '.github/workflows/build-opencode.yml'
   workflow_dispatch:
 
 env:
@@ -19,6 +23,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      sha-tag: ${{ steps.sha.outputs.tag }}
 
     steps:
       - name: Checkout
@@ -35,6 +41,7 @@ jobs:
         uses: docker/setup-buildx-action@v4
 
       - name: Log in to Container Registry
+        if: github.event_name != 'pull_request'
         uses: docker/login-action@v4
         with:
           registry: ${{ env.REGISTRY }}
@@ -52,12 +59,66 @@ jobs:
             type=raw,value=${{ steps.base.outputs.version }}
             type=sha
 
+      - name: Compute sha tag
+        id: sha
+        run: echo "tag=sha-$(echo "$GITHUB_SHA" | cut -c1-7)" >> "$GITHUB_OUTPUT"
+
       - name: Build and push
         uses: docker/build-push-action@v7
         with:
           context: images/opencode
-          push: true
+          # On pull requests the image is only loaded locally for verification.
+          push: ${{ github.event_name != 'pull_request' }}
+          load: ${{ github.event_name == 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=opencode
           cache-to: type=gha,scope=opencode,mode=max
+
+  verify:
+    name: Verify toolbox tools
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+
+    steps:
+      - name: Log in to Container Registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull pushed image
+        if: github.event_name != 'pull_request'
+        run: docker pull "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.build.outputs.sha-tag }}"
+
+      - name: Run tool verification
+        run: |
+          docker run --rm --entrypoint sh \
+            "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.build.outputs.sha-tag }}" -eu -c '
+            for t in bash git ssh ssh-keygen jq yq fd fzf sqlite3 unzip tar make gcc g++ \
+                     curl wget node npm python3 pip3 go aws kubectl helm terraform gh opencode; do
+              command -v "$t" >/dev/null 2>&1 || { echo "MISSING: $t"; exit 1; }
+            done
+            echo "All expected binaries present."
+
+            echo "opencode=$(opencode --version)"
+            echo "terraform=$(terraform version | head -n1)"
+            echo "gh=$(gh --version | head -n1)"
+            echo "kubectl=$(kubectl version --client | head -n1)"
+            echo "helm=$(helm version --short)"
+            echo "go=$(go version)"
+
+            # The toolbox must stay non-root with a writable home so
+            # opencode works out of the box (regression: HOME=/ EACCES).
+            [ "$(id -u)" = "65532" ] || { echo "expected uid 65532, got $(id -u)"; exit 1; }
+            [ -w "$HOME" ] || { echo "HOME not writable: $HOME"; exit 1; }
+
+            # Smoke-test the CLI surface, not just --version.
+            opencode serve --help >/dev/null
+            echo "opencode serve smoke test OK."
+            '
