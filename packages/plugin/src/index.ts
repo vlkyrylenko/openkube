@@ -6,6 +6,12 @@ export interface K8sPluginOptions {
   image?: string;
   namespace?: string;
   cloneToken?: string;
+  /**
+   * Bearer token for the controller API. Falls back to the
+   * OPENKUBE_API_TOKEN env var (set automatically on workspace pods when
+   * the controller is configured with OPENKUBE_API_TOKEN_SECRET_NAME).
+   */
+  apiToken?: string;
 }
 
 type ProjectJSON = {
@@ -32,9 +38,16 @@ export default async function k8sPlugin(
   const image = options?.image || "ghcr.io/anomalyco/opencode:latest";
   const namespace = options?.namespace;
   const cloneToken = options?.cloneToken;
+  const apiToken = (options?.apiToken ?? process.env.OPENKUBE_API_TOKEN ?? "").trim();
 
   async function api(path: string, init?: RequestInit): Promise<any> {
-    const response = await fetch(`${host}${path}`, init);
+    const headers: Record<string, string> = {
+      ...(init?.headers as Record<string, string> | undefined),
+    };
+    if (apiToken) {
+      headers.Authorization = `Bearer ${apiToken}`;
+    }
+    const response = await fetch(`${host}${path}`, { ...init, headers });
     if (!response.ok) {
       const body = await response.text().catch(() => "");
       throw new Error(`openkube API ${response.status} ${path}: ${body}`);

@@ -70,6 +70,14 @@ type Config struct {
 	// as OPENKUBE_HOST — so project tools and slash commands are available
 	// in every opencode client: TUI, Web UI, IDE. Empty disables seeding.
 	ControllerAPIURL string
+
+	// APIToken is the static bearer token enforced on the API when set
+	// (env OPENKUBE_API_TOKEN). Empty leaves the API unauthenticated.
+	APIToken string
+	// APITokenSecretName, when set, supplies workspace pods' OPENKUBE_API_TOKEN
+	// via an optional secretKeyRef (key "token") instead of writing the plain
+	// value into the pod spec.
+	APITokenSecretName string
 }
 
 // Manager handles workspace lifecycle operations.
@@ -286,6 +294,24 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 	// this workspace's server.
 	if m.cfg.ControllerAPIURL != "" {
 		envVars = append(envVars, corev1.EnvVar{Name: "OPENKUBE_HOST", Value: m.cfg.ControllerAPIURL})
+		// Give the in-pod plugin a credential for the controller API. When a
+		// secret name is provided the token is resolved at pod runtime and
+		// never written into the pod spec; otherwise fall back to the plain
+		// value (convenient for dev, visible via `kubectl get pod -o yaml`).
+		if m.cfg.APITokenSecretName != "" {
+			envVars = append(envVars, corev1.EnvVar{
+				Name: "OPENKUBE_API_TOKEN",
+				ValueFrom: &corev1.EnvVarSource{
+					SecretKeyRef: &corev1.SecretKeySelector{
+						LocalObjectReference: corev1.LocalObjectReference{Name: m.cfg.APITokenSecretName},
+						Key:                  "token",
+						Optional:             ptrTo(true),
+					},
+				},
+			})
+		} else if m.cfg.APIToken != "" {
+			envVars = append(envVars, corev1.EnvVar{Name: "OPENKUBE_API_TOKEN", Value: m.cfg.APIToken})
+		}
 	}
 
 	cpuReq, _ := resource.ParseQuantity(m.cfg.DefaultCPU)
