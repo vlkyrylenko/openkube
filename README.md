@@ -54,7 +54,7 @@ Create a new workspace.
 
 ### GET /workspaces
 
-List all workspaces.
+List all workspaces. Supports `?projectID=<id>` to filter by project.
 
 ### GET /workspaces/:id
 
@@ -63,6 +63,37 @@ Get workspace status.
 ### DELETE /workspaces/:id
 
 Delete a workspace.
+
+### Projects
+
+Projects are a lightweight index for grouping workspaces. OpenCode itself
+identifies a project by its directory (via the `.git/opencode` marker file
+that the controller writes into the workspace); the API here just remembers
+which project IDs/names exist so they can be listed before any workspace is
+running. Projects are stored as ConfigMaps (`project-<id>`) in the workspace
+namespace.
+
+#### POST /projects
+
+```json
+{
+  "id": "homelab",
+  "name": "Homelab",
+  "description": "infra repos"
+}
+```
+
+`id` is optional — derived from `name` when omitted. Returns `409` if the
+project already exists.
+
+#### GET /projects / GET /projects/:id
+
+List projects / fetch one project.
+
+#### DELETE /projects/:id
+
+Delete a project. Refuses with `409` while workspaces still reference it;
+add `?force=true` to delete anyway.
 
 ## OpenCode Plugin
 
