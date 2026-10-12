@@ -1,0 +1,18 @@
+# VCS & CI
+.git
+.github
+
+# Docker itself
+Dockerfile
+.dockerignore
+
+# Local dev artifacts — go:embed only needs packages/plugin/{src,pod-package.json}
+**/node_modules
+packages/plugin/bun.lock
+packages/plugin/package.json
+packages/plugin/tsconfig.json
+packages/plugin/e2e-check.ts
+
+# Go build outputs
+controller
+*.exe
