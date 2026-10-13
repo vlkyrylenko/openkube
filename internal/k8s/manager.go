@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vlkyrylenko/openkube/internal/podspec"
 	pluginfs "github.com/vlkyrylenko/openkube/packages/plugin"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
@@ -60,12 +61,11 @@ type Config struct {
 	S3Region         string
 	S3SecretName     string
 	S3BackupInterval int
-	// BackupImage overrides the image running the openkube-backup sidecar
-	// (env BACKUP_IMAGE). Defaults to the controller image, which contains
-	// the same binary; set it to the deployment's digest-pinned controller
-	// tag so the sidecar is version-locked. Empty with no S3 config is a
-	// no-op — no sidecar is created at all.
-	BackupImage        string
+	// BackupImage overrides the sidecar image (env BACKUP_IMAGE).
+	BackupImage string
+	// Sidecar sizing (env BACKUP_CPU/BACKUP_MEMORY); empty => unsized.
+	BackupCPU          string
+	BackupMemory       string
 	ImagePullSecrets   []string
 	ProviderSecretName string
 
@@ -109,12 +109,8 @@ func NewManager(c client.Client, cfg Config) *Manager {
 	if cfg.Namespace == "" {
 		cfg.Namespace = "opencode-workspaces"
 	}
-	if cfg.DefaultCPU == "" {
-		cfg.DefaultCPU = "500m"
-	}
-	if cfg.DefaultMemory == "" {
-		cfg.DefaultMemory = "512Mi"
-	}
+	// No compiled-in sizing fallbacks: unset CPU/memory env means
+	// unsized pods, by design (see README).
 	if cfg.GatewaySection == "" {
 		cfg.GatewaySection = "https"
 	}
@@ -185,6 +181,38 @@ func (m *Manager) EnsurePluginConfigMap(ctx context.Context) error {
 		existing.Labels[k] = v
 	}
 	return m.client.Update(ctx, existing)
+}
+
+// podSettings maps the controller Config onto the pure pod-spec builder.
+func (m *Manager) podSettings() podspec.Settings {
+	s := podspec.Settings{
+		Namespace:        m.cfg.Namespace,
+		S3Bucket:         m.cfg.S3Bucket,
+		S3Region:         m.cfg.S3Region,
+		S3SecretName:     m.cfg.S3SecretName,
+		S3BackupInterval: m.cfg.S3BackupInterval,
+		BackupImage:      m.cfg.BackupImage,
+		SetupImage:       m.cfg.SetupImage,
+		GitDepth:         m.cfg.GitDepth,
+		ControllerAPIURL: m.cfg.ControllerAPIURL,
+		PluginConfigMap:  pluginConfigMapName,
+		ImagePullSecrets: m.cfg.ImagePullSecrets,
+	}
+	if m.cfg.BackupCPU != "" {
+		if q, err := resource.ParseQuantity(m.cfg.BackupCPU); err != nil {
+			slog.Warn("BACKUP_CPU is not a valid kubernetes quantity; sidecar will run unsized", "value", m.cfg.BackupCPU, "error", err)
+		} else {
+			s.SidecarCPU = q
+		}
+	}
+	if m.cfg.BackupMemory != "" {
+		if q, err := resource.ParseQuantity(m.cfg.BackupMemory); err != nil {
+			slog.Warn("BACKUP_MEMORY is not a valid kubernetes quantity; sidecar will run unsized", "value", m.cfg.BackupMemory, "error", err)
+		} else {
+			s.SidecarMemory = q
+		}
+	}
+	return s
 }
 
 func (m *Manager) labels(id string) map[string]string {
@@ -307,7 +335,7 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 
 	// When configured, tell the plugin which controller API to talk to. The
 	// plugin file itself is seeded into /data/opencode/plugins/ by the
-	// workspace-preflight init container (podspec.go); opencode auto-loads it, so
+	// workspace-preflight init container (internal/podspec); opencode auto-loads it, so
 	// project tools/commands appear in every client (TUI, Web UI, IDE) of
 	// this workspace's server.
 	if m.cfg.ControllerAPIURL != "" {
@@ -344,15 +372,19 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 		}
 	}
 
-	pod := m.buildWorkspacePod(workspacePodInput{
-		Name:        name,
-		Image:       image,
-		Labels:      labels,
-		Annotations: annotations,
-		Env:         envVars,
-		CPU:         cpuReq,
-		Memory:      memReq,
-		Req:         req,
+	pod := podspec.Build(m.podSettings(), podspec.Request{
+		Name:           name,
+		Image:          image,
+		Labels:         labels,
+		Annotations:    annotations,
+		Env:            envVars,
+		CPU:            cpuReq,
+		Memory:         memReq,
+		GitURL:         req.GitURL,
+		GitBranch:      req.GitBranch,
+		CloneToken:     req.CloneToken,
+		ProjectID:      req.ProjectID,
+		LocalDirectory: req.LocalDirectory,
 	})
 
 	svc := &corev1.Service{
