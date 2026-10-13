@@ -13,7 +13,6 @@ import (
 	pluginfs "github.com/vlkyrylenko/openkube/packages/plugin"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -55,17 +54,12 @@ type Config struct {
 	GatewayName      string
 	GatewayNamespace string
 	GatewaySection   string
-	DefaultCPU       string
-	DefaultMemory    string
 	S3Bucket         string
 	S3Region         string
 	S3SecretName     string
 	S3BackupInterval int
 	// BackupImage overrides the sidecar image (env BACKUP_IMAGE).
-	BackupImage string
-	// Sidecar sizing (env BACKUP_CPU/BACKUP_MEMORY); empty => unsized.
-	BackupCPU          string
-	BackupMemory       string
+	BackupImage        string
 	ImagePullSecrets   []string
 	ProviderSecretName string
 
@@ -109,8 +103,6 @@ func NewManager(c client.Client, cfg Config) *Manager {
 	if cfg.Namespace == "" {
 		cfg.Namespace = "opencode-workspaces"
 	}
-	// No compiled-in sizing fallbacks: unset CPU/memory env means
-	// unsized pods, by design (see README).
 	if cfg.GatewaySection == "" {
 		cfg.GatewaySection = "https"
 	}
@@ -198,20 +190,6 @@ func (m *Manager) podSettings() podspec.Settings {
 		PluginConfigMap:  pluginConfigMapName,
 		ImagePullSecrets: m.cfg.ImagePullSecrets,
 	}
-	if m.cfg.BackupCPU != "" {
-		if q, err := resource.ParseQuantity(m.cfg.BackupCPU); err != nil {
-			slog.Warn("BACKUP_CPU is not a valid kubernetes quantity; sidecar will run unsized", "value", m.cfg.BackupCPU, "error", err)
-		} else {
-			s.SidecarCPU = q
-		}
-	}
-	if m.cfg.BackupMemory != "" {
-		if q, err := resource.ParseQuantity(m.cfg.BackupMemory); err != nil {
-			slog.Warn("BACKUP_MEMORY is not a valid kubernetes quantity; sidecar will run unsized", "value", m.cfg.BackupMemory, "error", err)
-		} else {
-			s.SidecarMemory = q
-		}
-	}
 	return s
 }
 
@@ -256,13 +234,6 @@ type CreateWorkspaceInput struct {
 	CloneToken     string
 	LocalDirectory string
 	Annotations    map[string]string
-	Resources      *ResourceInput
-}
-
-// ResourceInput holds per-workspace resource overrides.
-type ResourceInput struct {
-	CPU    string
-	Memory string
 }
 
 // CreateWorkspace creates a pod, service, and HTTPRoute for a workspace.
@@ -361,25 +332,12 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 		}
 	}
 
-	cpuReq, _ := resource.ParseQuantity(m.cfg.DefaultCPU)
-	memReq, _ := resource.ParseQuantity(m.cfg.DefaultMemory)
-	if req.Resources != nil {
-		if req.Resources.CPU != "" {
-			cpuReq, _ = resource.ParseQuantity(req.Resources.CPU)
-		}
-		if req.Resources.Memory != "" {
-			memReq, _ = resource.ParseQuantity(req.Resources.Memory)
-		}
-	}
-
 	pod := podspec.Build(m.podSettings(), podspec.Request{
 		Name:           name,
 		Image:          image,
 		Labels:         labels,
 		Annotations:    annotations,
 		Env:            envVars,
-		CPU:            cpuReq,
-		Memory:         memReq,
 		GitURL:         req.GitURL,
 		GitBranch:      req.GitBranch,
 		CloneToken:     req.CloneToken,

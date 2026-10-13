@@ -1,9 +1,8 @@
 # openkube-backup — standalone S3 backup/restore app for opencode workspace
 # data volumes (logic in internal/backup, CLI in cmd/backup).
 #
-# Its own image and release cadence: sizing, tags and scheduling are the
-# deployment's (Helm) concern; the controller only references the image via
-# BACKUP_IMAGE. Built by .github/workflows/build-backup.yml.
+# Its own image and release cadence; the controller only references the
+# image via BACKUP_IMAGE. Built by .github/workflows/build-backup.yml.
 FROM golang:1.27-alpine AS builder
 
 WORKDIR /build

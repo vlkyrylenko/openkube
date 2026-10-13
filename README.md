@@ -32,12 +32,10 @@ unit-testable as a function); `internal/k8s` keeps only lifecycle
 orchestration. The pod builder imports the backup contract, so producer and
 consumer can never drift silently.
 
-> **Sizing lives in the deployment, not the binary.** CPU/memory values for
-> workspaces (`DEFAULT_CPU`/`DEFAULT_MEMORY`) and for the sidecar
-> (`BACKUP_CPU`/`BACKUP_MEMORY`) are passed through from Helm values. The
-> controller ships no resource fallbacks: unset means the pod launches with
-> no explicit resource block and the cluster's LimitRange/QoS defaults
-> decide.
+> **Workspace pods launch resource-free.** openkube sets no CPU/memory on
+> any container and accepts no per-workspace overrides: sizing is namespace
+> policy, injected at admission by a `LimitRange` owned by the deployment
+> chart. See `charts/opencode-k8s-controller` (gitops-repo) for the numbers.
 
 Idle workspaces are automatically cleaned up after a configurable TTL (default 60 min).
 
@@ -60,8 +58,6 @@ Environment variables:
 | `GATEWAY_NAME` | `gateway` | Gateway API Gateway name |
 | `GATEWAY_NAMESPACE` | `gateway-system` | Gateway namespace |
 | `GATEWAY_SECTION` | `https` | Gateway listener section |
-| `DEFAULT_CPU` | *(unset)* | CPU request=limit per workspace; set from Helm; unset => unsized |
-| `DEFAULT_MEMORY` | *(unset)* | Memory request=limit per workspace; set from Helm; unset => unsized |
 | `WORKSPACE_SETUP_IMAGE` | *(workspace image)* | Image for the `workspace-preflight` init container. Must provide `sh`, plus `git` (when cloning) and the `aws` CLI (when S3 restore is configured). The bundled toolbox image ships both |
 | `WORKSPACE_GIT_DEPTH` | `1` | `git clone --depth` for new workspaces; `0` = full history (slower clone, but `git log`/`blame` work) |
 | `CONTROLLER_API_URL` | *(empty)* | In-cluster API URL, e.g. `http://opencode-k8s-controller.example.svc:3000`. When set, every workspace pod is seeded with the built-in OpenCode plugin and given this URL as `OPENKUBE_HOST` |
@@ -72,8 +68,6 @@ Environment variables:
 | `S3_SECRET_NAME` | *(empty)* | Secret (keys `access_key_id`, `secret_access_key`) injected as AWS creds for restore/backup |
 | `S3_BACKUP_INTERVAL` | `300` | Seconds between sidecar backup passes |
 | `BACKUP_IMAGE` | `ghcr.io/vlkyrylenko/openkube/backup:latest` | Image running the `openkube-backup` sidecar; pin a tag or digest from `.github/workflows/build-backup.yml` |
-| `BACKUP_CPU` | *(unset)* | Sidecar CPU request=limit (e.g. `50m`); set from Helm; unset => unsized |
-| `BACKUP_MEMORY` | *(unset)* | Sidecar memory request=limit (e.g. `256Mi` — the aws CLI child needs room); set from Helm; unset => unsized |
 
 ## Authentication
 

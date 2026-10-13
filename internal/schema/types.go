@@ -14,14 +14,7 @@ type CreateWorkspaceRequest struct {
 	CloneToken     string            `json:"cloneToken,omitempty"`
 	LocalDirectory string            `json:"localDirectory,omitempty"`
 	Annotations    map[string]string `json:"annotations,omitempty"`
-	Resources      *ResourceRequests `json:"resources,omitempty"`
 	ForkFrom       string            `json:"forkFrom,omitempty"`
-}
-
-// ResourceRequests allows per-workspace CPU/memory overrides.
-type ResourceRequests struct {
-	CPU    string `json:"cpu,omitempty"`
-	Memory string `json:"memory,omitempty"`
 }
 
 // WorkspaceResponse is returned by GET /workspaces and GET /workspaces/:id.

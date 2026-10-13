@@ -22,7 +22,6 @@ import (
 
 	"github.com/vlkyrylenko/openkube/internal/backup"
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 )
@@ -39,10 +38,6 @@ type Settings struct {
 	S3SecretName     string
 	S3BackupInterval int    // seconds; 0 -> backup.DefaultIntervalSeconds
 	BackupImage      string // sidecar image; "" -> backup.DefaultImage
-
-	// Sidecar sizing; zero values render no resource block.
-	SidecarCPU    resource.Quantity
-	SidecarMemory resource.Quantity
 
 	// SetupImage overrides the image for the workspace-preflight init
 	// container (must provide sh + git/aws when those steps run).
@@ -79,9 +74,6 @@ type Request struct {
 	// (XDG contract, provider secret ref, controller token, ...); env
 	// assembly is lifecycle logic and stays in internal/k8s.
 	Env []corev1.EnvVar
-
-	CPU    resource.Quantity
-	Memory resource.Quantity
 
 	GitURL         string
 	GitBranch      string
@@ -279,7 +271,6 @@ func appContainer(r Request) corev1.Container {
 			PeriodSeconds:    2,
 			FailureThreshold: 3,
 		},
-		Resources: resourcesOr(r.CPU, r.Memory),
 		VolumeMounts: []corev1.VolumeMount{
 			{Name: "workspace", MountPath: "/workspace"},
 			{Name: "data", MountPath: "/data"},
@@ -311,32 +302,10 @@ func backupSidecar(s Settings, podName string) corev1.Container {
 			corev1.EnvVar{Name: backup.EnvInterval, Value: strconv.Itoa(interval)},
 			corev1.EnvVar{Name: backup.EnvExcludes, Value: strings.Join(backup.ExcludePatterns, " ")},
 		),
-		Resources: resourcesOr(s.SidecarCPU, s.SidecarMemory),
 		VolumeMounts: []corev1.VolumeMount{
 			{Name: "data", MountPath: "/data"},
 		},
 	}
-}
-
-// resourcesOr renders request==limit, or an empty requirements struct when
-// no sizing was given.
-func resourcesOr(cpu, mem resource.Quantity) corev1.ResourceRequirements {
-	rr := corev1.ResourceRequirements{
-		Requests: corev1.ResourceList{},
-		Limits:   corev1.ResourceList{},
-	}
-	if !cpu.IsZero() {
-		rr.Requests[corev1.ResourceCPU] = cpu
-		rr.Limits[corev1.ResourceCPU] = cpu
-	}
-	if !mem.IsZero() {
-		rr.Requests[corev1.ResourceMemory] = mem
-		rr.Limits[corev1.ResourceMemory] = mem
-	}
-	if len(rr.Requests) == 0 {
-		return corev1.ResourceRequirements{}
-	}
-	return rr
 }
 
 func volumes(s Settings) []corev1.Volume {
