@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vlkyrylenko/openkube/internal/podspec"
 	pluginfs "github.com/vlkyrylenko/openkube/packages/plugin"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -54,17 +54,11 @@ type Config struct {
 	GatewayName      string
 	GatewayNamespace string
 	GatewaySection   string
-	DefaultCPU       string
-	DefaultMemory    string
 	S3Bucket         string
 	S3Region         string
 	S3SecretName     string
 	S3BackupInterval int
-	// BackupImage overrides the image running the openkube-backup sidecar
-	// (env BACKUP_IMAGE). Defaults to the controller image, which contains
-	// the same binary; set it to the deployment's digest-pinned controller
-	// tag so the sidecar is version-locked. Empty with no S3 config is a
-	// no-op — no sidecar is created at all.
+	// BackupImage overrides the sidecar image (env BACKUP_IMAGE).
 	BackupImage        string
 	ImagePullSecrets   []string
 	ProviderSecretName string
@@ -108,12 +102,6 @@ type Manager struct {
 func NewManager(c client.Client, cfg Config) *Manager {
 	if cfg.Namespace == "" {
 		cfg.Namespace = "opencode-workspaces"
-	}
-	if cfg.DefaultCPU == "" {
-		cfg.DefaultCPU = "500m"
-	}
-	if cfg.DefaultMemory == "" {
-		cfg.DefaultMemory = "512Mi"
 	}
 	if cfg.GatewaySection == "" {
 		cfg.GatewaySection = "https"
@@ -187,6 +175,24 @@ func (m *Manager) EnsurePluginConfigMap(ctx context.Context) error {
 	return m.client.Update(ctx, existing)
 }
 
+// podSettings maps the controller Config onto the pure pod-spec builder.
+func (m *Manager) podSettings() podspec.Settings {
+	s := podspec.Settings{
+		Namespace:        m.cfg.Namespace,
+		S3Bucket:         m.cfg.S3Bucket,
+		S3Region:         m.cfg.S3Region,
+		S3SecretName:     m.cfg.S3SecretName,
+		S3BackupInterval: m.cfg.S3BackupInterval,
+		BackupImage:      m.cfg.BackupImage,
+		SetupImage:       m.cfg.SetupImage,
+		GitDepth:         m.cfg.GitDepth,
+		ControllerAPIURL: m.cfg.ControllerAPIURL,
+		PluginConfigMap:  pluginConfigMapName,
+		ImagePullSecrets: m.cfg.ImagePullSecrets,
+	}
+	return s
+}
+
 func (m *Manager) labels(id string) map[string]string {
 	return map[string]string{
 		labelManagedBy:   managerValue,
@@ -228,13 +234,6 @@ type CreateWorkspaceInput struct {
 	CloneToken     string
 	LocalDirectory string
 	Annotations    map[string]string
-	Resources      *ResourceInput
-}
-
-// ResourceInput holds per-workspace resource overrides.
-type ResourceInput struct {
-	CPU    string
-	Memory string
 }
 
 // CreateWorkspace creates a pod, service, and HTTPRoute for a workspace.
@@ -307,7 +306,7 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 
 	// When configured, tell the plugin which controller API to talk to. The
 	// plugin file itself is seeded into /data/opencode/plugins/ by the
-	// workspace-preflight init container (podspec.go); opencode auto-loads it, so
+	// workspace-preflight init container (internal/podspec); opencode auto-loads it, so
 	// project tools/commands appear in every client (TUI, Web UI, IDE) of
 	// this workspace's server.
 	if m.cfg.ControllerAPIURL != "" {
@@ -333,26 +332,17 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 		}
 	}
 
-	cpuReq, _ := resource.ParseQuantity(m.cfg.DefaultCPU)
-	memReq, _ := resource.ParseQuantity(m.cfg.DefaultMemory)
-	if req.Resources != nil {
-		if req.Resources.CPU != "" {
-			cpuReq, _ = resource.ParseQuantity(req.Resources.CPU)
-		}
-		if req.Resources.Memory != "" {
-			memReq, _ = resource.ParseQuantity(req.Resources.Memory)
-		}
-	}
-
-	pod := m.buildWorkspacePod(workspacePodInput{
-		Name:        name,
-		Image:       image,
-		Labels:      labels,
-		Annotations: annotations,
-		Env:         envVars,
-		CPU:         cpuReq,
-		Memory:      memReq,
-		Req:         req,
+	pod := podspec.Build(m.podSettings(), podspec.Request{
+		Name:           name,
+		Image:          image,
+		Labels:         labels,
+		Annotations:    annotations,
+		Env:            envVars,
+		GitURL:         req.GitURL,
+		GitBranch:      req.GitBranch,
+		CloneToken:     req.CloneToken,
+		ProjectID:      req.ProjectID,
+		LocalDirectory: req.LocalDirectory,
 	})
 
 	svc := &corev1.Service{

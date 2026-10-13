@@ -15,15 +15,27 @@ The controller creates per-workspace resources in your cluster:
   needs no extra image pulls.
 - **Service** — ClusterIP service exposing port 4096
 - **HTTPRoute** — Gateway API route for external access via `<workspace-id>.<workspace-host>`
-- **Backup sidecar** (when S3 is configured) — `openkube-backup`, a small standalone
-  binary built from `cmd/backup` and shipped in the controller image, so the
-  sidecar is always version-locked to the controller that created the pod.
-  It replaces the old inline `sh -c` sync loop: plain argv to the aws CLI,
-  structured logs, and a bounded **final sync on SIGTERM** so a rollout
-  persists your last session changes instead of losing up to one interval.
-  Subcommands: `sync` (sidecar loop), `once` (cron/Job), `restore`
-  (one-time download, guard-file aware) — usable directly from helm charts
-  or CronJobs without embedding shell.
+- **Backup sidecar** (when S3 is configured) — `openkube-backup`, a standalone
+  app with its own image (`ghcr.io/<org>/openkube/backup`, built from
+  `images/backup/Dockerfile`), so its release cadence is fully decoupled
+  from the controller. It replaces the old inline `sh -c` sync loop: plain
+  argv to the aws CLI, structured logs, and a bounded **final sync on
+  SIGTERM** so a rollout persists your last session changes instead of
+  losing up to one interval. Subcommands: `sync` (sidecar loop), `once`
+  (cron/Job), `restore` (one-time download, guard-file aware) — usable
+  directly from Helm charts or CronJobs without embedding shell.
+
+Package boundaries: `internal/backup` owns the backup domain *and* the
+sidecar wiring contract (env names, excludes, image, binary path);
+`internal/podspec` is a pure pod-object builder (no k8s client — pod shape is
+unit-testable as a function); `internal/k8s` keeps only lifecycle
+orchestration. The pod builder imports the backup contract, so producer and
+consumer can never drift silently.
+
+> **Workspace pods launch resource-free.** openkube sets no CPU/memory on
+> any container and accepts no per-workspace overrides: sizing is namespace
+> policy, injected at admission by a `LimitRange` owned by the deployment
+> chart. See `charts/opencode-k8s-controller` (argo-apps) for the numbers.
 
 Idle workspaces are automatically cleaned up after a configurable TTL (default 60 min).
 
@@ -46,8 +58,6 @@ Environment variables:
 | `GATEWAY_NAME` | `homelab-gateway` | Gateway API Gateway name |
 | `GATEWAY_NAMESPACE` | `kube-tools` | Gateway namespace |
 | `GATEWAY_SECTION` | `https` | Gateway listener section |
-| `DEFAULT_CPU` | `500m` | Default CPU request/limit per workspace |
-| `DEFAULT_MEMORY` | `512Mi` | Default memory request/limit per workspace |
 | `WORKSPACE_SETUP_IMAGE` | *(workspace image)* | Image for the `workspace-preflight` init container. Must provide `sh`, plus `git` (when cloning) and the `aws` CLI (when S3 restore is configured). The bundled toolbox image ships both |
 | `WORKSPACE_GIT_DEPTH` | `1` | `git clone --depth` for new workspaces; `0` = full history (slower clone, but `git log`/`blame` work) |
 | `CONTROLLER_API_URL` | *(empty)* | In-cluster API URL, e.g. `http://opencode-k8s-controller.opencode.svc:3000`. When set, every workspace pod is seeded with the built-in OpenCode plugin and given this URL as `OPENKUBE_HOST` |
@@ -57,7 +67,7 @@ Environment variables:
 | `S3_REGION` | `ca-central-1` | AWS region for the bucket |
 | `S3_SECRET_NAME` | *(empty)* | Secret (keys `access_key_id`, `secret_access_key`) injected as AWS creds for restore/backup |
 | `S3_BACKUP_INTERVAL` | `300` | Seconds between sidecar backup passes |
-| `BACKUP_IMAGE` | *(controller image)* | Image running the `openkube-backup` sidecar binary. Defaults to the controller image; set it to your digest-pinned controller tag to version-lock sidecars to controllers |
+| `BACKUP_IMAGE` | `ghcr.io/vlkyrylenko/openkube/backup:latest` | Image running the `openkube-backup` sidecar; pin a tag or digest from `.github/workflows/build-backup.yml` |
 
 ## Authentication
 

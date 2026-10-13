@@ -29,8 +29,6 @@ func main() {
 	gatewayName := getEnv("GATEWAY_NAME", "homelab-gateway")
 	gatewayNamespace := getEnv("GATEWAY_NAMESPACE", "kube-tools")
 	gatewaySection := getEnv("GATEWAY_SECTION", "https")
-	defaultCPU := getEnv("DEFAULT_CPU", "500m")
-	defaultMemory := getEnv("DEFAULT_MEMORY", "512Mi")
 	s3Bucket := getEnv("S3_BUCKET", "")
 	s3Region := getEnv("S3_REGION", "ca-central-1")
 	s3SecretName := getEnv("S3_SECRET_NAME", "")
@@ -55,8 +53,6 @@ func main() {
 		GatewayName:        gatewayName,
 		GatewayNamespace:   gatewayNamespace,
 		GatewaySection:     gatewaySection,
-		DefaultCPU:         defaultCPU,
-		DefaultMemory:      defaultMemory,
 		S3Bucket:           s3Bucket,
 		S3Region:           s3Region,
 		S3SecretName:       s3SecretName,
