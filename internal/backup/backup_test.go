@@ -38,7 +38,7 @@ func TestConfigFromEnvParsesAndFallsBack(t *testing.T) {
 	if cfg := ConfigFromEnv(); cfg.Interval != 300*time.Second {
 		t.Fatalf("bad interval should fall back to default, got %s", cfg.Interval)
 	}
-	os.Unsetenv(EnvBucket)
+	t.Setenv(EnvBucket, "")
 	if cfg := ConfigFromEnv(); cfg.Bucket != "" {
 		t.Fatal("missing bucket must surface as empty for the caller to reject")
 	}
