@@ -29,8 +29,10 @@ func main() {
 	gatewayName := getEnv("GATEWAY_NAME", "gateway")
 	gatewayNamespace := getEnv("GATEWAY_NAMESPACE", "gateway-system")
 	gatewaySection := getEnv("GATEWAY_SECTION", "https")
-	defaultCPU := getEnv("DEFAULT_CPU", "500m")
-	defaultMemory := getEnv("DEFAULT_MEMORY", "512Mi")
+	// Sizing comes from the deployment (Helm values). Empty => pods launch
+	// without an explicit resource block; no compiled-in numbers here.
+	defaultCPU := getEnv("DEFAULT_CPU", "")
+	defaultMemory := getEnv("DEFAULT_MEMORY", "")
 	s3Bucket := getEnv("S3_BUCKET", "")
 	s3Region := getEnv("S3_REGION", "ca-central-1")
 	s3SecretName := getEnv("S3_SECRET_NAME", "")
@@ -42,6 +44,8 @@ func main() {
 	apiTokenSecretName := getEnv("OPENKUBE_API_TOKEN_SECRET_NAME", "")
 	setupImage := getEnv("WORKSPACE_SETUP_IMAGE", "")
 	backupImage := getEnv("BACKUP_IMAGE", "")
+	backupCPU := getEnv("BACKUP_CPU", "")
+	backupMemory := getEnv("BACKUP_MEMORY", "")
 	gitDepth, err := strconv.Atoi(getEnv("WORKSPACE_GIT_DEPTH", "1"))
 	if err != nil || gitDepth < 0 {
 		gitDepth = 1
@@ -62,6 +66,8 @@ func main() {
 		S3SecretName:       s3SecretName,
 		S3BackupInterval:   s3BackupInterval,
 		BackupImage:        backupImage,
+		BackupCPU:          backupCPU,
+		BackupMemory:       backupMemory,
 		ImagePullSecrets:   imagePullSecrets,
 		ProviderSecretName: providerSecretName,
 		ControllerAPIURL:   controllerAPIURL,
