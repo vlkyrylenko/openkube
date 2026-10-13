@@ -7,6 +7,7 @@ package k8s
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"text/template"
 
@@ -16,13 +17,50 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 )
 
-// s3Excludes is the shared aws s3 sync exclusion list: restore (preflight)
-// and backup (sidecar) must agree on it or a restore pulls back junk the
-// backup deliberately skipped.
-const s3Excludes = ` --exclude "worktrees/*" --exclude "node_modules/*" --exclude "opencode/node_modules/*"` +
-	` --exclude "opencode/plugins/*" --exclude "opencode/package.json" --exclude "package.json"` +
-	` --exclude "bun.lock" --exclude "bin/*" --exclude ".gitignore" --exclude "opencode.jsonc"` +
-	` --exclude "*.env" --exclude "*.key" --exclude "*.pem" --exclude "*.secret"`
+// defaultBackupImage is the image running the openkube-backup sidecar when
+// Config.BackupImage is unset. The binary ships in the controller image
+// (same Dockerfile build), so pinning the sidecar to a controller tag keeps
+// the two version-locked; deployments should set BACKUP_IMAGE to their
+// digest-pinned controller tag.
+const defaultBackupImage = "ghcr.io/vlkyrylenko/openkube/controller:latest"
+
+// s3ExcludePatterns is the shared aws s3 sync exclusion list — the single
+// source of truth for both consumers: the preflight shell template renders
+// it into quoted --exclude flags, and the openkube-backup sidecar receives
+// it as argv tokens via OPENKUBE_BACKUP_EXCLUDES. They must agree or a
+// restore pulls back junk the backup deliberately skipped.
+var s3ExcludePatterns = []string{
+	"worktrees/*",
+	"node_modules/*",
+	"opencode/node_modules/*",
+	"opencode/plugins/*",
+	"opencode/package.json",
+	"package.json",
+	"bun.lock",
+	"bin/*",
+	".gitignore",
+	"opencode.jsonc",
+	"*.env",
+	"*.key",
+	"*.pem",
+	"*.secret",
+}
+
+// preflightExcludes renders the patterns as shell-quoted aws flags,
+// preserving the exact string the preflight restore command embeds.
+func preflightExcludes() string {
+	var b strings.Builder
+	for _, p := range s3ExcludePatterns {
+		fmt.Fprintf(&b, ` --exclude %q`, p)
+	}
+	return b.String()
+}
+
+// backupExcludesEnv is the space-separated argv form for openkube-backup
+// (none of the patterns contain spaces by construction).
+func backupExcludesEnv() string {
+	return strings.Join(s3ExcludePatterns, " ")
+}
 
 // preflightData feeds the workspace-preflight shell template. The steps that
 // actually spend time (S3 restore, git clone) are independent — they write to
@@ -78,17 +116,6 @@ cp -f /seed/types.ts /data/opencode/plugins/types.ts
 [ -f /data/opencode/package.json ] || cp /seed/package.json /data/opencode/package.json
 {{- end}}`))
 
-// backupTemplate is the S3 backup sidecar loop.
-var backupTemplate = template.Must(template.New("backup-to-s3").Parse(`
-echo "Starting backup sidecar (interval: {{.Interval}}s)"
-while true; do
-	echo "Backing up session data to S3..."
-	aws s3 sync /data s3://{{.Bucket}}/workspaces/{{.Name}}{{.Excludes}} --delete || echo "Backup failed, will retry"
-	echo "Backup complete, sleeping for {{.Interval}}s"
-	sleep {{.Interval}}
-done
-`))
-
 // render executes a shell template. Parsing is template.Must at init; the
 // only write errors possible would come from the writer, and strings.Builder
 // never fails.
@@ -138,7 +165,7 @@ func (m *Manager) workspacePreflightContainer(req *CreateWorkspaceInput, name, w
 		Restore:  m.restoreEnabled(),
 		Bucket:   m.cfg.S3Bucket,
 		Name:     name,
-		Excludes: s3Excludes,
+		Excludes: preflightExcludes(),
 		Clone:    req.GitURL != "",
 		Seed:     m.cfg.ControllerAPIURL != "",
 	}
@@ -243,32 +270,43 @@ func (m *Manager) opencodeContainer(image string, envVars []corev1.EnvVar, cpu, 
 	}
 }
 
-// backupSidecar periodically syncs /data back to S3.
+// backupSidecar periodically syncs /data back to S3 using the openkube-backup
+// standalone binary (built from cmd/backup in this repo, shipped in the
+// controller image so the sidecar is always version-locked to the controller
+// that created the pod). No inline shell: configuration is plain env, signal
+// handling and the SIGTERM final sync are the app's job.
 func (m *Manager) backupSidecar(name string) corev1.Container {
 	interval := m.cfg.S3BackupInterval
 	if interval == 0 {
 		interval = 300 // default 5 minutes
 	}
+	image := m.cfg.BackupImage
+	if image == "" {
+		image = defaultBackupImage
+	}
 	return corev1.Container{
 		Name:            "backup-to-s3",
-		Image:           "amazon/aws-cli:latest",
+		Image:           image,
 		ImagePullPolicy: corev1.PullIfNotPresent,
-		Command:         []string{"/bin/sh", "-c"},
-		Args: []string{render(backupTemplate, struct {
-			Interval int
-			Bucket   string
-			Name     string
-			Excludes string
-		}{interval, m.cfg.S3Bucket, name, s3Excludes})},
-		Env: m.s3EnvVars(),
+		Command:         []string{"/usr/local/bin/openkube-backup"},
+		Args:            []string{"sync"},
+		Env: append(m.s3EnvVars(),
+			corev1.EnvVar{Name: "OPENKUBE_BACKUP_BUCKET", Value: m.cfg.S3Bucket},
+			corev1.EnvVar{Name: "OPENKUBE_BACKUP_PREFIX", Value: "workspaces/" + name},
+			corev1.EnvVar{Name: "OPENKUBE_BACKUP_DIR", Value: "/data"},
+			corev1.EnvVar{Name: "OPENKUBE_BACKUP_INTERVAL", Value: strconv.Itoa(interval)},
+			corev1.EnvVar{Name: "OPENKUBE_BACKUP_EXCLUDES", Value: backupExcludesEnv()},
+		),
 		Resources: corev1.ResourceRequirements{
 			Requests: corev1.ResourceList{
 				corev1.ResourceCPU:    resource.MustParse("50m"),
-				corev1.ResourceMemory: resource.MustParse("64Mi"),
+				corev1.ResourceMemory: resource.MustParse("128Mi"),
 			},
+			// openkube-backup is tiny; the memory rides on its aws CLI v2
+			// child process syncing the session database.
 			Limits: corev1.ResourceList{
 				corev1.ResourceCPU:    resource.MustParse("200m"),
-				corev1.ResourceMemory: resource.MustParse("128Mi"),
+				corev1.ResourceMemory: resource.MustParse("256Mi"),
 			},
 		},
 		VolumeMounts: []corev1.VolumeMount{

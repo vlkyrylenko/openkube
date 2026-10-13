@@ -15,6 +15,15 @@ The controller creates per-workspace resources in your cluster:
   needs no extra image pulls.
 - **Service** — ClusterIP service exposing port 4096
 - **HTTPRoute** — Gateway API route for external access via `<workspace-id>.<workspace-host>`
+- **Backup sidecar** (when S3 is configured) — `openkube-backup`, a small standalone
+  binary built from `cmd/backup` and shipped in the controller image, so the
+  sidecar is always version-locked to the controller that created the pod.
+  It replaces the old inline `sh -c` sync loop: plain argv to the aws CLI,
+  structured logs, and a bounded **final sync on SIGTERM** so a rollout
+  persists your last session changes instead of losing up to one interval.
+  Subcommands: `sync` (sidecar loop), `once` (cron/Job), `restore`
+  (one-time download, guard-file aware) — usable directly from helm charts
+  or CronJobs without embedding shell.
 
 Idle workspaces are automatically cleaned up after a configurable TTL (default 60 min).
 
@@ -44,6 +53,11 @@ Environment variables:
 | `CONTROLLER_API_URL` | *(empty)* | In-cluster API URL, e.g. `http://opencode-k8s-controller.example.svc:3000`. When set, every workspace pod is seeded with the built-in OpenCode plugin and given this URL as `OPENKUBE_HOST` |
 | `OPENKUBE_API_TOKEN` | *(empty)* | Static bearer token required on all API requests (except `/health`). Empty = API unauthenticated |
 | `OPENKUBE_API_TOKEN_SECRET_NAME` | *(empty)* | Secret name (key `token`) used to hand workspace pods `OPENKUBE_API_TOKEN` at runtime instead of writing the plain value into pod specs |
+| `S3_BUCKET` | *(empty)* | Session-data backup bucket; with `S3_SECRET_NAME` set, enables preflight restore + backup sidecar |
+| `S3_REGION` | `ca-central-1` | AWS region for the bucket |
+| `S3_SECRET_NAME` | *(empty)* | Secret (keys `access_key_id`, `secret_access_key`) injected as AWS creds for restore/backup |
+| `S3_BACKUP_INTERVAL` | `300` | Seconds between sidecar backup passes |
+| `BACKUP_IMAGE` | *(controller image)* | Image running the `openkube-backup` sidecar binary. Defaults to the controller image; set it to your digest-pinned controller tag to version-lock sidecars to controllers |
 
 ## Authentication
 
