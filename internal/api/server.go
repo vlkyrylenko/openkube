@@ -113,13 +113,6 @@ func (s *Server) handleCreateWorkspace(w http.ResponseWriter, r *http.Request) {
 		LocalDirectory: req.LocalDirectory,
 		Annotations:    req.Annotations,
 	}
-	if req.Resources != nil {
-		input.Resources = &k8s.ResourceInput{
-			CPU:    req.Resources.CPU,
-			Memory: req.Resources.Memory,
-		}
-	}
-
 	if err := s.manager.CreateWorkspace(r.Context(), input); err != nil {
 		slog.Error("create workspace failed", "id", req.ID, "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to create workspace")

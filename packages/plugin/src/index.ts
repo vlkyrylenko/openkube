@@ -86,7 +86,6 @@ export default async function k8sPlugin(
           cloneToken,
           localDirectory: config.localDirectory,
           annotations: config.annotations,
-          resources: config.resources,
         }),
       });
       console.log(`Created workspace ${workspace.id} (${workspace.status})`);

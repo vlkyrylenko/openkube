@@ -7,7 +7,6 @@ import (
 
 	"github.com/vlkyrylenko/openkube/internal/backup"
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/resource"
 )
 
 func baseRequest() Request {
@@ -15,8 +14,6 @@ func baseRequest() Request {
 		Name:      "ws-test",
 		Image:     "workspace:img",
 		ProjectID: "p",
-		CPU:       resource.MustParse("1"),
-		Memory:    resource.MustParse("1Gi"),
 	}
 }
 
@@ -104,11 +101,6 @@ func TestBuildPreflightMergedAndParallel(t *testing.T) {
 		t.Fatalf("readiness probe must not delay startup: %+v", oc.ReadinessProbe)
 	}
 
-	// App sizing passes through untouched: request == limit.
-	rr := oc.Resources.Requests[corev1.ResourceCPU]
-	if rr.String() != "1" {
-		t.Fatalf("CPU passthrough wrong: %v", oc.Resources)
-	}
 }
 
 func TestBuildPreflightSetupImageAndDepthOverrides(t *testing.T) {
@@ -141,8 +133,6 @@ func TestBuildBackupSidecar(t *testing.T) {
 		S3Region:         "ca-central-1",
 		S3BackupInterval: 120,
 		BackupImage:      "backup:v1",
-		SidecarCPU:       resource.MustParse("50m"),
-		SidecarMemory:    resource.MustParse("128Mi"),
 	}
 	pod := Build(s, baseRequest())
 
@@ -198,33 +188,27 @@ func TestBuildBackupSidecar(t *testing.T) {
 		t.Fatalf("aws env block lost: %+v", sidecar.Env)
 	}
 
-	// Helm-supplied sizing passes through as request==limit.
-	cpu := sidecar.Resources.Limits[corev1.ResourceCPU]
-	if cpu.String() != "50m" {
-		t.Fatalf("sidecar CPU passthrough wrong: %v", sidecar.Resources)
-	}
 }
 
-// Sizing absence must mean "no resource block", not "zero".
-func TestBuildOmitsResourcesWhenUnset(t *testing.T) {
+// Workspace pods must launch resource-free: sizing is namespace policy
+// (LimitRange), never app code. This is now an invariant, not a fallback.
+func TestBuildNeverSpecifiesResources(t *testing.T) {
 	s := Settings{
-		Namespace:    "opencode-workspaces",
-		S3Bucket:     "bkt",
-		S3SecretName: "creds",
+		Namespace:        "opencode-workspaces",
+		S3Bucket:         "bkt",
+		S3SecretName:     "creds",
+		S3BackupInterval: 0, // default interval still comes from the backup pkg
+		SetupImage:       "setup:img",
 	}
-	r := baseRequest()
-	r.CPU = resource.Quantity{}
-	r.Memory = resource.Quantity{}
-
-	pod := Build(s, r)
-	app, sidecar := pod.Spec.Containers[0], pod.Spec.Containers[1]
-	if len(app.Resources.Requests) != 0 || len(app.Resources.Limits) != 0 {
-		t.Fatalf("app must have no resources when unset: %+v", app.Resources)
+	pod := Build(s, baseRequest())
+	containers := append([]corev1.Container{}, pod.Spec.InitContainers...)
+	containers = append(containers, pod.Spec.Containers...)
+	for _, c := range containers {
+		if len(c.Resources.Requests) != 0 || len(c.Resources.Limits) != 0 {
+			t.Fatalf("container %q must not specify resources: %+v", c.Name, c.Resources)
+		}
 	}
-	if len(sidecar.Resources.Requests) != 0 || len(sidecar.Resources.Limits) != 0 {
-		t.Fatalf("sidecar must have no resources when unset: %+v", sidecar.Resources)
-	}
-	// Interval default comes from the backup package, not a stray literal.
+	sidecar := pod.Spec.Containers[1]
 	for _, e := range sidecar.Env {
 		if e.Name == backup.EnvInterval && e.Value != strconv.Itoa(backup.DefaultIntervalSeconds) {
 			t.Fatalf("interval default mismatch: %s", e.Value)

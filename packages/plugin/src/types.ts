@@ -8,10 +8,6 @@ export interface WorkspaceInfo {
   gitBranch?: string;
   localDirectory?: string;
   annotations?: Record<string, string>;
-  resources?: {
-    cpu?: string;
-    memory?: string;
-  };
 }
 
 export interface WorkspaceAdapter {
