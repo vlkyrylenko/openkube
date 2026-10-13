@@ -438,3 +438,86 @@ func TestWorkspaceAPITokenSeeding(t *testing.T) {
 		t.Fatal("plain token env not set when no secret name configured")
 	}
 }
+
+func TestBackupSidecarIsStandaloneApp(t *testing.T) {
+	ctx := context.Background()
+	newPod := func(t *testing.T, cfg Config) *corev1.Pod {
+		t.Helper()
+		cfg.Namespace = "opencode-workspaces"
+		cfg.WorkspaceHost = "ws.test"
+		cfg.S3Bucket = "bkt"
+		cfg.S3SecretName = "creds"
+		cfg.S3Region = "ca-central-1"
+		c := fake.NewClientBuilder().WithScheme(testScheme(t)).Build()
+		m := NewManager(c, cfg)
+		if err := m.CreateWorkspace(ctx, &CreateWorkspaceInput{
+			ID: "ws-backup", Name: "Backup", ProjectID: "p",
+		}); err != nil {
+			t.Fatalf("create workspace: %v", err)
+		}
+		pod := &corev1.Pod{}
+		if err := c.Get(ctx, types.NamespacedName{Name: "ws-backup", Namespace: "opencode-workspaces"}, pod); err != nil {
+			t.Fatalf("get pod: %v", err)
+		}
+		return pod
+	}
+
+	pod := newPod(t, Config{S3BackupInterval: 120, BackupImage: "controller:sha-test"})
+	var sidecar *corev1.Container
+	for i := range pod.Spec.Containers {
+		if pod.Spec.Containers[i].Name == "backup-to-s3" {
+			sidecar = &pod.Spec.Containers[i]
+		}
+	}
+	if sidecar == nil {
+		t.Fatalf("backup sidecar missing: %v", pod.Spec.Containers)
+	}
+
+	// Standalone binary, not an inline shell loop.
+	if sidecar.Image != "controller:sha-test" {
+		t.Fatalf("BackupImage override not applied: %q", sidecar.Image)
+	}
+	if len(sidecar.Command) != 1 || sidecar.Command[0] != "/usr/local/bin/openkube-backup" {
+		t.Fatalf("unexpected command: %v", sidecar.Command)
+	}
+	if len(sidecar.Args) != 1 || sidecar.Args[0] != "sync" {
+		t.Fatalf("unexpected args: %v", sidecar.Args)
+	}
+
+	env := map[string]string{}
+	for _, e := range sidecar.Env {
+		env[e.Name] = e.Value
+	}
+	if env["OPENKUBE_BACKUP_BUCKET"] != "bkt" ||
+		env["OPENKUBE_BACKUP_PREFIX"] != "workspaces/ws-backup" ||
+		env["OPENKUBE_BACKUP_DIR"] != "/data" ||
+		env["OPENKUBE_BACKUP_INTERVAL"] != "120" {
+		t.Fatalf("bad backup env wiring: %+v", env)
+	}
+	for _, want := range []string{"worktrees/*", "node_modules/*", "*.env", "*.secret"} {
+		if !strings.Contains(env["OPENKUBE_BACKUP_EXCLUDES"], want) {
+			t.Fatalf("excludes missing %q: %q", want, env["OPENKUBE_BACKUP_EXCLUDES"])
+		}
+	}
+	// Credentials env block still present (secret refs + region).
+	var gotCreds, gotRegion bool
+	for _, e := range sidecar.Env {
+		switch e.Name {
+		case "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY":
+			gotCreds = gotCreds || e.ValueFrom != nil
+		case "AWS_DEFAULT_REGION":
+			gotRegion = e.Value == "ca-central-1"
+		}
+	}
+	if !gotCreds || !gotRegion {
+		t.Fatalf("aws env block lost: %+v", sidecar.Env)
+	}
+
+	// Default image is the controller image (backup binary ships with it).
+	pod2 := newPod(t, Config{})
+	for _, cn := range pod2.Spec.Containers {
+		if cn.Name == "backup-to-s3" && cn.Image != defaultBackupImage {
+			t.Fatalf("default backup image wrong: %q", cn.Image)
+		}
+	}
+}

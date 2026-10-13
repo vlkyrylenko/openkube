@@ -41,6 +41,7 @@ func main() {
 	apiToken := getEnv("OPENKUBE_API_TOKEN", "")
 	apiTokenSecretName := getEnv("OPENKUBE_API_TOKEN_SECRET_NAME", "")
 	setupImage := getEnv("WORKSPACE_SETUP_IMAGE", "")
+	backupImage := getEnv("BACKUP_IMAGE", "")
 	gitDepth, err := strconv.Atoi(getEnv("WORKSPACE_GIT_DEPTH", "1"))
 	if err != nil || gitDepth < 0 {
 		gitDepth = 1
@@ -60,6 +61,7 @@ func main() {
 		S3Region:           s3Region,
 		S3SecretName:       s3SecretName,
 		S3BackupInterval:   s3BackupInterval,
+		BackupImage:        backupImage,
 		ImagePullSecrets:   imagePullSecrets,
 		ProviderSecretName: providerSecretName,
 		ControllerAPIURL:   controllerAPIURL,

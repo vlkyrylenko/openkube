@@ -47,19 +47,25 @@ var (
 
 // Config holds controller configuration.
 type Config struct {
-	Namespace          string
-	WorkspaceHost      string
-	TTLMinutes         int
-	Image              string
-	GatewayName        string
-	GatewayNamespace   string
-	GatewaySection     string
-	DefaultCPU         string
-	DefaultMemory      string
-	S3Bucket           string
-	S3Region           string
-	S3SecretName       string
-	S3BackupInterval   int
+	Namespace        string
+	WorkspaceHost    string
+	TTLMinutes       int
+	Image            string
+	GatewayName      string
+	GatewayNamespace string
+	GatewaySection   string
+	DefaultCPU       string
+	DefaultMemory    string
+	S3Bucket         string
+	S3Region         string
+	S3SecretName     string
+	S3BackupInterval int
+	// BackupImage overrides the image running the openkube-backup sidecar
+	// (env BACKUP_IMAGE). Defaults to the controller image, which contains
+	// the same binary; set it to the deployment's digest-pinned controller
+	// tag so the sidecar is version-locked. Empty with no S3 config is a
+	// no-op — no sidecar is created at all.
+	BackupImage        string
 	ImagePullSecrets   []string
 	ProviderSecretName string
 
