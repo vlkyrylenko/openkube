@@ -4,6 +4,14 @@ on:
   push:
     branches: [master]
     tags: ['v*']
+    paths:
+      - 'Dockerfile'
+      - 'go.mod'
+      - 'go.sum'
+      - 'cmd/controller/**'
+      - 'internal/**'
+      - 'packages/**'
+      - '.github/workflows/build.yml'
   workflow_dispatch:
 
 env:
