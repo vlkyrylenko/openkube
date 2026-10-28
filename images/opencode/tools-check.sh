@@ -30,6 +30,14 @@ echo "go=$(go version)"
 echo "node=$(node --version)"
 echo "python=$(python3 --version 2>&1)"
 
+# AWS CLI must be v2+ (Alpine's aws-cli package tracks v2; apk resolves the
+# newest build in the base image's repos). Fails the build on a v1 regression.
+aws_version=$(aws --version 2>&1 | head -n1 | cut -d/ -f2 | cut -d' ' -f1)
+case "$aws_version" in
+  ""|1.*) echo "aws CLI v2 required, got: ${aws_version:-none}"; exit 1 ;;
+esac
+echo "aws=$aws_version"
+
 # 3. Runtime contract: non-root with a writable home so opencode works
 #    out of the box (regression: HOME=/ caused EACCES on ~/.local/share).
 [ "$(id -u)" != "0" ] || { echo "expected non-root, got uid 0"; exit 1; }
