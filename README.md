@@ -211,6 +211,19 @@ workspace pod, and the IDE extension. Two ways to get the plugin loaded:
 The plugin resolves its API endpoint as: explicit `host` option → `OPENKUBE_HOST`
 env → error, so the in-pod path needs no config file at all.
 
+On top of the project tools, the seeded plugin also:
+
+- **Injects a base prompt** into every session of the server (cluster context,
+  repo ownership, engineering rules) via `experimental.chat.system.transform`.
+  Replace the whole block per deployment with the `OPENKUBE_BASE_PROMPT` env
+  var on the workspace pod.
+- **Defaults workspace permissions** so agents don't get prompted for their
+  own volumes: `external_directory` allows `/data/**`, `/workspace/**` and
+  `~/**`; `bash` allows everything except destructive (`sudo`, `rm -rf`) and
+  dependency-installing commands (`npm`, `apk`, `pip`, `go install`,
+  `helm repo add`), which stay on `ask`/`deny`. Explicit user config always
+  wins over these defaults.
+
 > Note: the plugin sources in this repo are the ones the controller seeds.
 > The third-party `opencode-k8s-workspaces` npm package is **not** used by
 > workspace pods and may lag behind.

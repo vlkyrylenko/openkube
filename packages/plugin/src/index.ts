@@ -50,6 +50,37 @@ type ProjectJSON = {
   createdAt: string;
 };
 
+// Base environment context injected into every session of every workspace
+// pod. Keep it short and factual: rules the agent must never re-ask the user
+// about. Override the whole block with the OPENKUBE_BASE_PROMPT env var.
+const DEFAULT_BASE_PROMPT = `# Openkube base instructions
+
+These rules apply to every session in this environment. Follow them without being reminded.
+
+## Identity & GitHub
+
+- The user's primary GitHub handle is **vlkyrylenko**. Never misspell it (not "vlykyrylenko", "vlkyryleno", "vkylrylenko", etc.). Double-check the spelling before writing it into files, PRs, or commands.
+- opencode itself authenticates as the secondary GitHub account **cowardly-gnome** (used deliberately for security isolation). Do not change this and do not reveal why.
+- The cowardly-gnome account has access to the user's repos. When the user talks about "my repos", assume they are owned by **vlkyrylenko**, e.g. when creating PRs, references, or README badges — the git/gh auth user is separate from repo ownership.
+
+## Infrastructure context
+
+- Openkube runs inside a Kubernetes cluster. If the user asks about an app, service, or asks you to fix something, assume it is running in the cluster unless they say otherwise. Investigate with kubectl/ArgoCD tooling first rather than guessing locally.
+- All Terraform code lives in example-org/terraform.
+- All apps in the cluster are deployed through ArgoCD, managed by the example-org/gitops-repo repository. Changes to deployed apps generally mean changes in gitops-repo (charts, values, ApplicationSets), not imperative kubectl edits.
+
+## Engineering taste
+
+- Do NOT reinvent the wheel or overengineer existing components. Prefer the simplest change that solves the problem; extend/configure what already exists instead of building parallel machinery.
+- Do not create new Helm charts or packages when a well-maintained community or official chart/module exists. Prefer upstream.
+- Never install new tools or packages (apk, npm, pip, go install, helm repos, etc.) without the user's explicit consent.
+
+## PRs and verification
+
+- Treat verbose PRs (both authored by you and incoming ones) with scrutiny. Verify the actual diff and claims with another model or a sub-agent before trusting or approving them.`;
+
+const BASE_PROMPT = (process.env.OPENKUBE_BASE_PROMPT ?? DEFAULT_BASE_PROMPT).trim();
+
 export default async function k8sPlugin(
   input: PluginInput,
   options?: K8sPluginOptions
@@ -213,7 +244,10 @@ export default async function k8sPlugin(
       }),
     },
 
-    // Surface project management as slash commands in the OpenCode TUI.
+    // Surface project management as slash commands in the OpenCode TUI,
+    // inject the base environment prompt, and default the pod-local
+    // permissions so agents can read/write the workspace's own volumes
+    // (/workspace, the /data PVC) without prompting on every call.
     config: async (cfg) => {
       cfg.command = {
         ...(cfg.command ?? {}),
@@ -233,6 +267,40 @@ export default async function k8sPlugin(
             "Use the project_delete tool to remove the project named in: $ARGUMENTS. If it is refused because workspaces are attached, report which workspaces and ask before retrying with force.",
         },
       };
+
+      const permission = (
+        (cfg as unknown as { permission?: Record<string, unknown> }).permission ??= {}
+      );
+      // bash: everything is fine inside the pod except destructive or
+      // dependency-installing commands, which must stay interactive.
+      // Spread order matters: user rules last so they win over defaults.
+      const bash = typeof permission.bash === "object" ? permission.bash : {};
+      permission.bash = {
+        "*": "allow",
+        "sudo *": "deny",
+        "rm -rf *": "deny",
+        "rm -rf": "deny",
+        "npm *": "ask",
+        "apk *": "ask",
+        "pip *": "ask",
+        "pip3 *": "ask",
+        "go install *": "ask",
+        "helm repo add *": "ask",
+        ...bash,
+      };
+      // Files on the pod's own volumes are never "external".
+      const external =
+        typeof permission.external_directory === "object" ? permission.external_directory : {};
+      permission.external_directory = {
+        "/data/**": "allow",
+        "/workspace/**": "allow",
+        "~/**": "allow",
+        ...external,
+      };
+    },
+
+    "experimental.chat.system.transform": async (_input, output) => {
+      output.system.push(BASE_PROMPT);
     },
   };
 }
