@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { tool, type Hooks } from "@opencode-ai/plugin";
 import { PluginInput, WorkspaceAdapter, WorkspaceInfo } from "./types";
 
@@ -9,9 +10,37 @@ export interface K8sPluginOptions {
   /**
    * Bearer token for the controller API. Falls back to the
    * OPENKUBE_API_TOKEN env var (set automatically on workspace pods when
-   * the controller is configured with OPENKUBE_API_TOKEN_SECRET_NAME).
+   * the controller is configured with OPENKUBE_API_TOKEN_SECRET_NAME),
+   * then to a token file — see `tokenFile`.
    */
   apiToken?: string;
+  /**
+   * Path to a file holding the bearer token (whole file, whitespace
+   * trimmed). Used when neither `apiToken` nor OPENKUBE_API_TOKEN is set,
+   * so desktop clients can authenticate without exporting secrets in the
+   * shell. Resolution: this option, then OPENKUBE_TOKEN_FILE env var,
+   * then $XDG_CONFIG_HOME/opencode/openkube-token
+   * (~/.config/opencode/openkube-token by default). A missing or unreadable
+   * file is treated as "no token".
+   */
+  tokenFile?: string;
+}
+
+/** Default location the token file is looked up in (empty when HOME is unknown). */
+function defaultTokenFile(): string {
+  const configDir =
+    process.env.XDG_CONFIG_HOME?.trim() ||
+    (process.env.HOME ? `${process.env.HOME.replace(/\/+$/, "")}/.config` : "");
+  return configDir ? `${configDir}/opencode/openkube-token` : "";
+}
+
+/** Read a token file; returns "" when absent, unreadable or empty. */
+function readTokenFile(path: string): string {
+  try {
+    return readFileSync(path, "utf8").trim();
+  } catch {
+    return "";
+  }
 }
 
 type ProjectJSON = {
@@ -38,7 +67,11 @@ export default async function k8sPlugin(
   const image = options?.image || "ghcr.io/anomalyco/opencode:latest";
   const namespace = options?.namespace;
   const cloneToken = options?.cloneToken;
-  const apiToken = (options?.apiToken ?? process.env.OPENKUBE_API_TOKEN ?? "").trim();
+  // Bearer token resolution: explicit option, then env var (workspace pods
+  // get this injected), then a token file for interactive/desktop clients.
+  const apiToken =
+    (options?.apiToken ?? process.env.OPENKUBE_API_TOKEN ?? "").trim() ||
+    readTokenFile((options?.tokenFile ?? process.env.OPENKUBE_TOKEN_FILE ?? "").trim() || defaultTokenFile());
 
   async function api(path: string, init?: RequestInit): Promise<any> {
     const headers: Record<string, string> = {
