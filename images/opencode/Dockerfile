@@ -13,6 +13,9 @@ ARG TERRAFORM_VERSION=1.16.5
 # renovate: datasource=github-releases depName=cli/cli
 ARG GH_VERSION=2.102.0
 
+# aws-cli ships as AWS CLI v2 in Alpine (musl-native build; apk always resolves
+# to the newest v2 available in the base image's Alpine repos — bumping the base
+# above refreshes it). The tools-check in CI fails the build if it is not v2+.
 RUN apk add --no-cache \
     bash \
     ca-certificates \
