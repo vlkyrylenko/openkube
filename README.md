@@ -89,6 +89,15 @@ The bundled OpenCode plugin sends the header automatically — it reads the
 token from plugin options or the `OPENKUBE_API_TOKEN` env var, which the
 controller injects into workspace pods for you.
 
+For interactive/desktop clients that have no injected env var, the plugin
+falls back to a **token file**, checked in this order: the `tokenFile`
+plugin option, the `OPENKUBE_TOKEN_FILE` env var, and
+`$XDG_CONFIG_HOME/opencode/openkube-token` (`~/.config/opencode/openkube-token`
+by default). Store the token with e.g.
+`umask 077 && printf '%s' "$TOKEN" > ~/.config/opencode/openkube-token`.
+A missing file simply means "no token"; the plugin then authenticates as
+before (and gets 401s if the controller requires auth).
+
 ## API
 
 ### GET /health
