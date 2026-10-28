@@ -73,12 +73,51 @@ console.log("commands now:", Object.keys(cfg.command).join(", "));
 
 console.log("\n--- auth enforcement: plugin without token gets 401 ---");
 {
-  const anonHooks = await plugin(input, { host: "http://localhost:3999" });
+  // Isolate from any real token file on the developer's machine.
+  const savedTokenEnv = process.env.OPENKUBE_API_TOKEN;
+  process.env.OPENKUBE_API_TOKEN = "";
+  process.env.OPENKUBE_TOKEN_FILE = "/nonexistent/openkube-token";
   try {
-    await anonHooks.tool!.project_list.execute({}, {} as any);
-    console.log("ERROR: anonymous call unexpectedly succeeded");
-  } catch (e: any) {
-    console.log("rejected as expected:", String(e.message).slice(0, 60));
+    const anonHooks = await plugin(input, { host: "http://localhost:3999" });
+    try {
+      await anonHooks.tool!.project_list.execute({}, {} as any);
+      console.log("ERROR: anonymous call unexpectedly succeeded");
+    } catch (e: any) {
+      console.log("rejected as expected:", String(e.message).slice(0, 60));
+    }
+  } finally {
+    process.env.OPENKUBE_API_TOKEN = savedTokenEnv;
+    delete process.env.OPENKUBE_TOKEN_FILE;
+  }
+}
+
+console.log("\n--- token file fallback: option, then env var, then default path ---");
+{
+  const savedTokenEnv = process.env.OPENKUBE_API_TOKEN;
+  process.env.OPENKUBE_API_TOKEN = "";
+  const tmpFile = `/tmp/openkube-e2e-token-${process.pid}`;
+  await Bun.write(tmpFile, "e2e-token\n"); // trailing whitespace must be trimmed
+  try {
+    const viaOption = await plugin(input, { host: "http://localhost:3999", tokenFile: tmpFile });
+    console.log("tokenFile option:", await viaOption.tool!.project_list.execute({}, {} as any) ? "authorized" : "??");
+
+    process.env.OPENKUBE_TOKEN_FILE = tmpFile;
+    const viaEnv = await plugin(input, { host: "http://localhost:3999" });
+    await viaEnv.tool!.project_list.execute({}, {} as any);
+    console.log("OPENKUBE_TOKEN_FILE env: authorized");
+    delete process.env.OPENKUBE_TOKEN_FILE;
+
+    // Unreadable file => no token => 401 (not a crash at startup).
+    const broken = await plugin(input, { host: "http://localhost:3999", tokenFile: tmpFile + "-missing" });
+    try {
+      await broken.tool!.project_list.execute({}, {} as any);
+      console.log("ERROR: call with missing token file unexpectedly succeeded");
+    } catch (e: any) {
+      console.log("missing token file handled:", String(e.message).slice(0, 40));
+    }
+  } finally {
+    Bun.spawn(["rm", "-f", tmpFile]);
+    process.env.OPENKUBE_API_TOKEN = savedTokenEnv;
   }
 }
 
