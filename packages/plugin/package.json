@@ -11,7 +11,7 @@
     "e2e": "bun run e2e-check.ts"
   },
   "dependencies": {
-    "@opencode-ai/plugin": "1.18.34"
+    "@opencode-ai/plugin": "1.19.6"
   },
   "devDependencies": {
     "@types/node": "^26.6.5",
