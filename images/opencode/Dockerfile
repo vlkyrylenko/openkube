@@ -5,7 +5,7 @@
 # tagged with this base version (see .github/workflows/build-opencode.yml).
 #
 # renovate: datasource=docker depName=ghcr.io/anomalyco/opencode
-FROM ghcr.io/anomalyco/opencode:1.18.34
+FROM ghcr.io/anomalyco/opencode:2.3.2
 
 # podman build does not inject TARGETARCH; default matches the cluster (amd64).
 ARG TARGETARCH=amd64
