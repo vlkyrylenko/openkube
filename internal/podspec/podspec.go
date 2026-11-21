@@ -107,7 +107,7 @@ command -v git >/dev/null 2>&1 || { echo "preflight image lacks git; set WORKSPA
 ( cd /workspace && {{.CloneCmd}} ) & pid_clone=$!
 {{- end}}
 {{- if .Restore}}
-( if [ -f /data/opencode.db ]; then echo "Session database already exists, skipping restore"; else echo "Restoring session data from S3..."; aws s3 sync s3://{{.Bucket}}/workspaces/{{.Name}} /data{{.Excludes}} || echo "No data in S3 yet, continuing..."; fi ) & pid_restore=$!
+( if [ -f /data/opencode/opencode.db ]; then echo "Session database already exists, skipping restore"; else echo "Restoring session data from S3..."; aws s3 sync s3://{{.Bucket}}/workspaces/{{.Name}} /data{{.Excludes}} || echo "No data in S3 yet, continuing..."; fi ) & pid_restore=$!
 {{- end}}
 {{- if .Restore}}
 wait "$pid_restore"
