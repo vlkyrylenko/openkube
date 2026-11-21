@@ -45,6 +45,7 @@ func NewServer(manager *k8s.Manager, cfg k8s.Config, addr string) *Server {
 		r.Get("/", s.handleListWorkspaces)
 		r.Post("/", s.handleCreateWorkspace)
 		r.Get("/{id}", s.handleGetWorkspace)
+		r.Get("/{id}/pair", s.handlePairWorkspace)
 		r.Delete("/{id}", s.handleDeleteWorkspace)
 	})
 	r.Route("/projects", func(r chi.Router) {
@@ -142,6 +143,35 @@ func (s *Server) handleGetWorkspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, toResponse(*ws))
+}
+
+func (s *Server) handlePairWorkspace(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	ws, err := s.manager.GetWorkspace(r.Context(), id)
+	if err != nil {
+		slog.Error("pair: get workspace failed", "id", id, "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to get workspace")
+		return
+	}
+	if ws == nil {
+		writeError(w, http.StatusNotFound, "workspace not found")
+		return
+	}
+	if ws.Status != "running" {
+		writeError(w, http.StatusConflict, "workspace is not running")
+		return
+	}
+	link, expiresIn, err := s.manager.PairLink(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, k8s.ErrPairDisabled) {
+			writeError(w, http.StatusServiceUnavailable, "pairing disabled: WORKSPACE_SERVER_PASSWORD not set on the controller")
+			return
+		}
+		slog.Error("pair link failed", "id", id, "error", err)
+		writeError(w, http.StatusBadGateway, "failed to mint pairing link")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"url": link, "expires_in": expiresIn})
 }
 
 func (s *Server) handleDeleteWorkspace(w http.ResponseWriter, r *http.Request) {

@@ -61,6 +61,7 @@ Environment variables:
 | `WORKSPACE_SETUP_IMAGE` | *(workspace image)* | Image for the `workspace-preflight` init container. Must provide `sh`, plus `git` (when cloning) and the `aws` CLI (when S3 restore is configured). The bundled toolbox image ships both |
 | `WORKSPACE_GIT_DEPTH` | `1` | `git clone --depth` for new workspaces; `0` = full history (slower clone, but `git log`/`blame` work) |
 | `CONTROLLER_API_URL` | *(empty)* | In-cluster API URL, e.g. `http://opencode-k8s-controller.example.svc:3000`. When set, every workspace pod is seeded with the built-in OpenCode plugin and given this URL as `OPENKUBE_HOST` |
+| `WORKSPACE_SERVER_PASSWORD` | *(empty)* | Master secret material from which each workspace's OpenCode server password is derived (per-workspace HMAC, delivered as `OPENCODE_PASSWORD`). Empty leaves each pod's server on its own generated password and disables pairing links. Supply it via a Kubernetes Secret in the deployment |
 | `OPENKUBE_API_TOKEN` | *(empty)* | Static bearer token required on all API requests (except `/health`). Empty = API unauthenticated |
 | `OPENKUBE_API_TOKEN_SECRET_NAME` | *(empty)* | Secret name (key `token`) used to hand workspace pods `OPENKUBE_API_TOKEN` at runtime instead of writing the plain value into pod specs |
 | `S3_BUCKET` | *(empty)* | Session-data backup bucket; with `S3_SECRET_NAME` set, enables preflight restore + backup sidecar |
@@ -221,6 +222,29 @@ POST /workspaces  {"id": "...", "name": "...", "projectID": "...", "gitUrl": "..
 ```
 
 The web UI of a running pod serves the full client at the workspace URL.
+
+### Signing In
+
+When `WORKSPACE_SERVER_PASSWORD` is set, the controller derives a stable
+per-workspace OpenCode server password, delivers it to the pod, and mints
+single-use connect links so no human ever types that password:
+
+```bash
+curl -H "Authorization: Bearer $OPENKUBE_API_TOKEN" \
+  "$CONTROLLER_API_URL/workspaces/<id>/pair"
+```
+
+The response carries the one-shot link and its lifetime:
+
+```json
+{"url": "https://<id>.workspaces.example/auth/connect/<code>", "expires_in": 300}
+```
+
+Opening the link signs the browser in with a session cookie that lasts
+30 days; the same link works in the mobile app's server field. The link is
+valid for one use for five minutes. Rotating the master password re-derives
+every workspace password and signs all sessions out. Without it, pods fall
+back to the server's per-start generated password and `pair` answers `503`.
 
 ### Git Clone Credentials
 

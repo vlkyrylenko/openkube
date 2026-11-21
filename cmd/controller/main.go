@@ -39,6 +39,7 @@ func main() {
 	apiToken := getEnv("OPENKUBE_API_TOKEN", "")
 	apiTokenSecretName := getEnv("OPENKUBE_API_TOKEN_SECRET_NAME", "")
 	setupImage := getEnv("WORKSPACE_SETUP_IMAGE", "")
+	serverPassword := getEnv("WORKSPACE_SERVER_PASSWORD", "")
 	backupImage := getEnv("BACKUP_IMAGE", "")
 	gitDepth, err := strconv.Atoi(getEnv("WORKSPACE_GIT_DEPTH", "1"))
 	if err != nil || gitDepth < 0 {
@@ -65,6 +66,7 @@ func main() {
 		APITokenSecretName: apiTokenSecretName,
 		SetupImage:         setupImage,
 		GitDepth:           gitDepth,
+		ServerPassword:     serverPassword,
 	}
 
 	restCfg, err := config.GetConfig()

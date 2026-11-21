@@ -15,6 +15,9 @@
 package podspec
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strconv"
 	"strings"
@@ -59,6 +62,15 @@ type Settings struct {
 // RestoreEnabled reports whether S3 restore/backup is fully configured.
 func (s Settings) RestoreEnabled() bool {
 	return s.S3Bucket != "" && s.S3SecretName != ""
+}
+
+func WorkspaceServerPassword(master, workspaceName string) string {
+	if master == "" {
+		return ""
+	}
+	mac := hmac.New(sha256.New, []byte(master))
+	mac.Write([]byte("opencode/workspace/" + workspaceName))
+	return hex.EncodeToString(mac.Sum(nil))
 }
 
 // Request is the per-workspace input CreateWorkspace computed.
