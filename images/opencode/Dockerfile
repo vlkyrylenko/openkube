@@ -1,21 +1,19 @@
 # OpenCode toolbox image: upstream OpenCode + the CLI tools used in daily work.
 #
-# Keep the base pin Renovate-friendly: the docker datasource bumps
-# ghcr.io/anomalyco/opencode below, CI publishes ghcr.io/vlkyrylenko/openkube/opencode
-# tagged with this base version (see .github/workflows/build-opencode.yml).
+# CI publishes ghcr.io/vlkyrylenko/openkube/opencode tagged with
+# OPENCODE_VERSION (see .github/workflows/build-opencode.yml).
 #
-# renovate: datasource=docker depName=ghcr.io/anomalyco/opencode
-FROM ghcr.io/anomalyco/opencode:1.18.34
+# renovate: datasource=docker depName=alpine
+FROM alpine:3.22
 
 # podman build does not inject TARGETARCH; default matches the cluster (amd64).
 ARG TARGETARCH=amd64
-ARG TERRAFORM_VERSION=1.16.5
+# renovate: datasource=github-releases depName=anomalyco/opencode
+ARG OPENCODE_VERSION=2.3.2
 # renovate: datasource=github-releases depName=cli/cli
 ARG GH_VERSION=2.102.0
+ARG TERRAFORM_VERSION=1.16.5
 
-# aws-cli ships as AWS CLI v2 in Alpine (musl-native build; apk always resolves
-# to the newest v2 available in the base image's Alpine repos — bumping the base
-# above refreshes it). The tools-check in CI fails the build if it is not v2+.
 RUN apk add --no-cache \
     bash \
     ca-certificates \
@@ -43,6 +41,18 @@ RUN apk add --no-cache \
     kubectl \
     helm
 
+RUN case "$TARGETARCH" in \
+      amd64) arch=x64 ;; \
+      arm64) arch=arm64 ;; \
+      *) echo "unsupported TARGETARCH: $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+  && curl -fsSL -o /tmp/opencode.tgz \
+      "https://github.com/anomalyco/opencode/releases/download/v${OPENCODE_VERSION}/opencode-linux-${arch}-musl.tar.gz" \
+  && tar -xzf /tmp/opencode.tgz -C /usr/local/bin \
+  && rm /tmp/opencode.tgz \
+  && chmod 0755 /usr/local/bin/opencode \
+  && opencode --version
+
 # Terraform and GitHub CLI are not packaged for Alpine — install pinned binaries.
 RUN curl -fsSL -o /tmp/terraform.zip \
       "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_${TARGETARCH}.zip" \
@@ -56,10 +66,15 @@ RUN curl -fsSL -o /tmp/terraform.zip \
   && terraform version \
   && gh --version
 
-# The base image runs as 65532 with HOME=/, which breaks opencode's state
-# dir (~/.local/share) when the image is used standalone. Give it a real,
-# writable home. The controller overrides XDG_* via pod env (see
-# internal/k8s/manager.go), so cluster behaviour is unchanged.
+# OpenCode agent definitions (images/opencode/agents): baked in so the image
+# carries the same per-agent model config as a local install. The controller
+# mirrors them into /data/opencode/agents at pod startup (internal/podspec).
+COPY agents /home/opencode/.config/opencode/agents
+
+# The toolbox must run as the unprivileged pod user with a real, writable
+# home so opencode's state dir (~/.local/share) works standalone. The
+# controller overrides XDG_* via pod env (see internal/k8s/manager.go), so
+# cluster behaviour is unchanged.
 ENV HOME=/home/opencode \
     XDG_DATA_HOME=/home/opencode/.local/share \
     XDG_CONFIG_HOME=/home/opencode/.config \

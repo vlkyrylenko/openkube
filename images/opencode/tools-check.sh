@@ -43,6 +43,17 @@ echo "aws=$aws_version"
 [ "$(id -u)" != "0" ] || { echo "expected non-root, got uid 0"; exit 1; }
 [ -w "$HOME" ] || { echo "HOME not writable: $HOME"; exit 1; }
 
+AGENTS_DIR="$HOME/.config/opencode/agents"
+for a in budget explore free plan sidekick turbo; do
+  if [ -f "$AGENTS_DIR/$a.md" ]; then
+    echo "ok      agent/$a.md"
+  else
+    echo "MISSING agent/$a.md"
+    fail=1
+  fi
+done
+[ "$fail" -eq 0 ] || { echo "Missing agents, aborting."; exit 1; }
+
 # 4. Smoke-test the CLI surface, not just --version.
 # (opencode's yargs help goes to stderr, so suppress both streams.)
 opencode serve --help >/dev/null 2>&1

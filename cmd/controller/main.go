@@ -25,7 +25,7 @@ func main() {
 	namespace := getEnv("K8S_NAMESPACE", "opencode-workspaces")
 	workspaceHost := getEnv("WORKSPACE_HOST", "workspaces.127.0.0.1.sslip.io")
 	ttlMinutes, _ := strconv.Atoi(getEnv("WORKSPACE_TTL_MINUTES", "60"))
-	defaultImage := getEnv("DEFAULT_IMAGE", "ghcr.io/anomalyco/opencode:latest")
+	defaultImage := getEnv("DEFAULT_IMAGE", "ghcr.io/vlkyrylenko/openkube/opencode:latest")
 	gatewayName := getEnv("GATEWAY_NAME", "homelab-gateway")
 	gatewayNamespace := getEnv("GATEWAY_NAMESPACE", "kube-tools")
 	gatewaySection := getEnv("GATEWAY_SECTION", "https")

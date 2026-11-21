@@ -134,8 +134,6 @@ func (m *Manager) EnsurePluginConfigMap(ctx context.Context) error {
 	data := map[string]string{}
 	for _, f := range []struct{ key, path string }{
 		{"index.ts", "src/index.ts"},
-		{"types.ts", "src/types.ts"},
-		{"package.json", "pod-package.json"},
 	} {
 		b, err := pluginfs.Files.ReadFile(f.path)
 		if err != nil {
@@ -244,7 +242,7 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 		image = m.cfg.Image
 	}
 	if image == "" {
-		image = "ghcr.io/anomalyco/opencode:latest"
+		image = "ghcr.io/vlkyrylenko/openkube/opencode:latest"
 	}
 
 	labels := m.labels(req.ID)
