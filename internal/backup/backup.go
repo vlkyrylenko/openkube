@@ -42,7 +42,7 @@ const (
 
 	// DefaultGuardFile mirrors the preflight resume check: /data is
 	// considered restorable-on-empty iff the session DB is absent.
-	DefaultGuardFile = "opencode.db"
+	DefaultGuardFile = "opencode/opencode.db"
 )
 
 // ExcludePatterns is the shared aws s3 sync exclusion list. The preflight
@@ -55,6 +55,7 @@ var ExcludePatterns = []string{
 	"opencode/node_modules/*",
 	"opencode/plugins/*",
 	"opencode/package.json",
+	"opencode/log/*",
 	"package.json",
 	"bun.lock",
 	"bin/*",

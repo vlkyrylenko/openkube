@@ -72,7 +72,7 @@ jobs:
           # non-root user, and the restore guard skips without network.
           docker run --rm --entrypoint sh "$image" -c '
             aws --version
-            mkdir -p /tmp/d && touch /tmp/d/opencode.db
+            mkdir -p /tmp/d/opencode && touch /tmp/d/opencode/opencode.db
             OPENKUBE_BACKUP_BUCKET=smoke OPENKUBE_BACKUP_DIR=/tmp/d \
               openkube-backup restore
           '
