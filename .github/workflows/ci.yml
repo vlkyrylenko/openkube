@@ -69,4 +69,10 @@ jobs:
           go-version-file: go.mod
 
       - name: Test
-        run: go test -race ./...
+        run: |
+          if command -v gcc >/dev/null 2>&1; then
+            CGO_ENABLED=1 go test -race ./...
+          else
+            echo "warning: no C compiler on this runner; running without the race detector" >&2
+            CGO_ENABLED=0 go test ./...
+          fi
