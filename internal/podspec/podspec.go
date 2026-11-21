@@ -116,16 +116,15 @@ wait "$pid_restore"
 wait "$pid_clone"
 {{- end}}
 {{.MarkerCmd}}
+
+if [ -d /home/opencode/.config/opencode/agents ]; then
+  mkdir -p /data/opencode/agents
+  cp -f /home/opencode/.config/opencode/agents/*.md /data/opencode/agents/
+fi
 {{- if .Seed}}
 
-# The plugin TS files come from the openkube-plugin ConfigMap, which the
-# controller keeps in sync with its own embedded copy. opencode runs
-# ` + "`bun install`" + ` against the config-dir package.json at startup, so
-# @opencode-ai/plugin resolves for the plugin.
 mkdir -p /data/opencode/plugins
 cp -f /seed/index.ts /data/opencode/plugins/openkube.ts
-cp -f /seed/types.ts /data/opencode/plugins/types.ts
-[ -f /data/opencode/package.json ] || cp /seed/package.json /data/opencode/package.json
 {{- end}}`))
 
 // preflightExcludes renders the shared patterns as shell-quoted aws flags,

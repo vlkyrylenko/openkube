@@ -116,7 +116,7 @@ func TestWorkspacePluginInjection(t *testing.T) {
 	if err := c.Get(ctx, types.NamespacedName{Name: pluginConfigMapName, Namespace: "opencode-workspaces"}, cm); err != nil {
 		t.Fatalf("get plugin configmap: %v", err)
 	}
-	for _, key := range []string{"index.ts", "types.ts", "package.json"} {
+	for _, key := range []string{"index.ts"} {
 		if cm.Data[key] == "" {
 			t.Fatalf("plugin configmap missing embedded file %q", key)
 		}
