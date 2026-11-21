@@ -233,3 +233,19 @@ func TestBuildPullSecretsPassthrough(t *testing.T) {
 		t.Fatalf("pull secrets not passed through: %v", pod.Spec.ImagePullSecrets)
 	}
 }
+
+func TestWorkspaceServerPassword(t *testing.T) {
+	if got := WorkspaceServerPassword("", "alpha"); got != "" {
+		t.Fatalf("empty master must derive empty, got %q", got)
+	}
+	a := WorkspaceServerPassword("master", "alpha")
+	if a == "" || a != WorkspaceServerPassword("master", "alpha") {
+		t.Fatal("derivation must be deterministic and non-empty")
+	}
+	if a == WorkspaceServerPassword("master", "beta") {
+		t.Fatal("per-workspace passwords must differ")
+	}
+	if a == WorkspaceServerPassword("other-master", "alpha") {
+		t.Fatal("password must depend on the master secret")
+	}
+}

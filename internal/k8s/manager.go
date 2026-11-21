@@ -2,9 +2,11 @@ package k8s
 
 import (
 	"context"
+	"encoding/json"
 	stderrors "errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"regexp"
 	"strings"
 	"time"
@@ -42,6 +44,7 @@ var nonDNS = regexp.MustCompile(`[^a-z0-9\-.]`)
 var (
 	ErrProjectExists   = stderrors.New("project already exists")
 	ErrProjectNotFound = stderrors.New("project not found")
+	ErrPairDisabled    = stderrors.New("pairing disabled: no workspace server password configured")
 	ErrProjectInUse    = stderrors.New("project has attached workspaces")
 )
 
@@ -90,12 +93,15 @@ type Config struct {
 	// missing, instead of booting without a credential and silently 401-ing
 	// every controller call.
 	APITokenSecretName string
+
+	ServerPassword string
 }
 
 // Manager handles workspace lifecycle operations.
 type Manager struct {
-	client client.Client
-	cfg    Config
+	client   client.Client
+	cfg      Config
+	pairHTTP *http.Client
 }
 
 // NewManager creates a new workspace manager.
@@ -106,7 +112,7 @@ func NewManager(c client.Client, cfg Config) *Manager {
 	if cfg.GatewaySection == "" {
 		cfg.GatewaySection = "https"
 	}
-	return &Manager{client: c, cfg: cfg}
+	return &Manager{client: c, cfg: cfg, pairHTTP: &http.Client{Timeout: 10 * time.Second}}
 }
 
 // EnsureNamespace creates the workspace namespace if it does not exist.
@@ -134,8 +140,6 @@ func (m *Manager) EnsurePluginConfigMap(ctx context.Context) error {
 	data := map[string]string{}
 	for _, f := range []struct{ key, path string }{
 		{"index.ts", "src/index.ts"},
-		{"types.ts", "src/types.ts"},
-		{"package.json", "pod-package.json"},
 	} {
 		b, err := pluginfs.Files.ReadFile(f.path)
 		if err != nil {
@@ -244,7 +248,7 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 		image = m.cfg.Image
 	}
 	if image == "" {
-		image = "ghcr.io/anomalyco/opencode:latest"
+		image = "ghcr.io/vlkyrylenko/openkube/opencode:latest"
 	}
 
 	labels := m.labels(req.ID)
@@ -330,6 +334,10 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 		} else if m.cfg.APIToken != "" {
 			envVars = append(envVars, corev1.EnvVar{Name: "OPENKUBE_API_TOKEN", Value: m.cfg.APIToken})
 		}
+	}
+
+	if pw := podspec.WorkspaceServerPassword(m.cfg.ServerPassword, name); pw != "" {
+		envVars = append(envVars, corev1.EnvVar{Name: "OPENCODE_PASSWORD", Value: pw})
 	}
 
 	pod := podspec.Build(m.podSettings(), podspec.Request{
@@ -530,6 +538,40 @@ func (m *Manager) GetWorkspace(ctx context.Context, id string) (*WorkspaceState,
 		FailureReason: failureReason,
 		CreatedAt:     createdAt,
 	}, nil
+}
+
+// V2 servers always use the username "opencode"; only the password varies.
+func (m *Manager) PairLink(ctx context.Context, id string) (string, int, error) {
+	if m.cfg.ServerPassword == "" {
+		return "", 0, ErrPairDisabled
+	}
+	name := SanitizeName(id)
+	endpoint := fmt.Sprintf("http://%s.%s.svc:4096/api/pair", name, m.cfg.Namespace)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, nil)
+	if err != nil {
+		return "", 0, fmt.Errorf("build pair request: %w", err)
+	}
+	req.SetBasicAuth("opencode", podspec.WorkspaceServerPassword(m.cfg.ServerPassword, name))
+	resp, err := m.pairHTTP.Do(req)
+	if err != nil {
+		return "", 0, fmt.Errorf("pair request to workspace %s: %w", name, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return "", 0, fmt.Errorf("pair request to workspace %s: status %d", name, resp.StatusCode)
+	}
+	var body struct {
+		Code      string `json:"code"`
+		ExpiresIn int    `json:"expires_in"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		return "", 0, fmt.Errorf("decode pair response: %w", err)
+	}
+	if body.Code == "" {
+		return "", 0, fmt.Errorf("pair response for workspace %s carried no code", name)
+	}
+	link := fmt.Sprintf("https://%s.%s/auth/connect/%s", name, m.cfg.WorkspaceHost, body.Code)
+	return link, body.ExpiresIn, nil
 }
 
 // ListWorkspaces returns all managed workspaces.

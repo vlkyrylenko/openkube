@@ -5,5 +5,5 @@ package pluginfs
 
 import "embed"
 
-//go:embed src/index.ts src/types.ts pod-package.json
+//go:embed src/index.ts
 var Files embed.FS

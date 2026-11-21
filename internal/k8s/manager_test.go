@@ -3,9 +3,12 @@ package k8s
 import (
 	"context"
 	stderrors "errors"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
 
+	"github.com/vlkyrylenko/openkube/internal/podspec"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -116,7 +119,7 @@ func TestWorkspacePluginInjection(t *testing.T) {
 	if err := c.Get(ctx, types.NamespacedName{Name: pluginConfigMapName, Namespace: "opencode-workspaces"}, cm); err != nil {
 		t.Fatalf("get plugin configmap: %v", err)
 	}
-	for _, key := range []string{"index.ts", "types.ts", "package.json"} {
+	for _, key := range []string{"index.ts"} {
 		if cm.Data[key] == "" {
 			t.Fatalf("plugin configmap missing embedded file %q", key)
 		}
@@ -338,5 +341,69 @@ func TestWorkspaceAPITokenSeeding(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("plain token env not set when no secret name configured")
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestPodEnvCarriesDerivedServerPassword(t *testing.T) {
+	ctx := context.Background()
+	c := fake.NewClientBuilder().WithScheme(testScheme(t)).Build()
+	m := NewManager(c, Config{
+		Namespace:      "opencode-workspaces",
+		WorkspaceHost:  "ws.test",
+		Image:          "img",
+		ServerPassword: "master",
+	})
+	if err := m.CreateWorkspace(ctx, &CreateWorkspaceInput{ID: "pw", Name: "PW", ProjectID: "p"}); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	pod := &corev1.Pod{}
+	if err := c.Get(ctx, types.NamespacedName{Name: "pw", Namespace: "opencode-workspaces"}, pod); err != nil {
+		t.Fatalf("get pod: %v", err)
+	}
+	var got string
+	for _, e := range pod.Spec.Containers[0].Env {
+		if e.Name == "OPENCODE_PASSWORD" {
+			got = e.Value
+		}
+	}
+	if want := podspec.WorkspaceServerPassword("master", "pw"); got == "" || got != want {
+		t.Fatalf("OPENCODE_PASSWORD env = %q, want derived %q", got, want)
+	}
+}
+
+func TestPairLink(t *testing.T) {
+	m := NewManager(nil, Config{Namespace: "ns", WorkspaceHost: "ws.example", ServerPassword: "master"})
+	var sawURL, sawUser, sawPass string
+	m.pairHTTP = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		sawURL = r.URL.String()
+		sawUser, sawPass, _ = r.BasicAuth()
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{},
+			Body:       io.NopCloser(strings.NewReader(`{"code":"abc123","expires_in":300}`)),
+		}, nil
+	})}
+	link, exp, err := m.PairLink(context.Background(), "Alpha-1")
+	if err != nil {
+		t.Fatalf("pair: %v", err)
+	}
+	name := SanitizeName("Alpha-1")
+	if want := "http://" + name + ".ns.svc:4096/api/pair"; sawURL != want {
+		t.Fatalf("pair called %s, want %s", sawURL, want)
+	}
+	if sawUser != "opencode" || sawPass != podspec.WorkspaceServerPassword("master", name) {
+		t.Fatalf("pair basic auth mismatch: user=%q pass=%q", sawUser, sawPass)
+	}
+	if want := "https://" + name + ".ws.example/auth/connect/abc123"; link != want || exp != 300 {
+		t.Fatalf("pair link = %q/%d, want %q/300", link, exp, want)
+	}
+
+	off := NewManager(nil, Config{Namespace: "ns", WorkspaceHost: "ws.example"})
+	if _, _, err := off.PairLink(context.Background(), "alpha"); !stderrors.Is(err, ErrPairDisabled) {
+		t.Fatalf("expected ErrPairDisabled, got %v", err)
 	}
 }

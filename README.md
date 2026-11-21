@@ -40,7 +40,7 @@ consumer can never drift silently.
 Idle workspaces are automatically cleaned up after a configurable TTL (default 60 min).
 
 > Tip: pin `DEFAULT_IMAGE` (and your Helm `image.tag`) to a version tag like
-> `ghcr.io/vlkyrylenko/openkube/opencode:1.18.34` rather than `latest`. A `:latest`
+> `ghcr.io/vlkyrylenko/openkube/opencode:2.3.2` rather than `latest`. A `:latest`
 > tag forces `ImagePullPolicy: Always`, adding a registry round trip to every
 > workspace pod start even when the image is already cached on the node.
 
@@ -54,13 +54,14 @@ Environment variables:
 | `K8S_NAMESPACE` | `opencode-workspaces` | Namespace for workspace pods |
 | `WORKSPACE_HOST` | `workspaces.127.0.0.1.sslip.io` | Base domain for workspace URLs |
 | `WORKSPACE_TTL_MINUTES` | `60` | Auto-delete idle workspaces (0 to disable) |
-| `DEFAULT_IMAGE` | `ghcr.io/anomalyco/opencode:latest` | Default OpenCode image |
+| `DEFAULT_IMAGE` | `ghcr.io/vlkyrylenko/openkube/opencode:latest` | Default OpenCode workspace image |
 | `GATEWAY_NAME` | `gateway` | Gateway API Gateway name |
 | `GATEWAY_NAMESPACE` | `gateway-system` | Gateway namespace |
 | `GATEWAY_SECTION` | `https` | Gateway listener section |
 | `WORKSPACE_SETUP_IMAGE` | *(workspace image)* | Image for the `workspace-preflight` init container. Must provide `sh`, plus `git` (when cloning) and the `aws` CLI (when S3 restore is configured). The bundled toolbox image ships both |
 | `WORKSPACE_GIT_DEPTH` | `1` | `git clone --depth` for new workspaces; `0` = full history (slower clone, but `git log`/`blame` work) |
 | `CONTROLLER_API_URL` | *(empty)* | In-cluster API URL, e.g. `http://opencode-k8s-controller.example.svc:3000`. When set, every workspace pod is seeded with the built-in OpenCode plugin and given this URL as `OPENKUBE_HOST` |
+| `WORKSPACE_SERVER_PASSWORD` | *(empty)* | Master secret material from which each workspace's OpenCode server password is derived (per-workspace HMAC, delivered as `OPENCODE_PASSWORD`). Empty leaves each pod's server on its own generated password and disables pairing links. Supply it via a Kubernetes Secret in the deployment |
 | `OPENKUBE_API_TOKEN` | *(empty)* | Static bearer token required on all API requests (except `/health`). Empty = API unauthenticated |
 | `OPENKUBE_API_TOKEN_SECRET_NAME` | *(empty)* | Secret name (key `token`) used to hand workspace pods `OPENKUBE_API_TOKEN` at runtime instead of writing the plain value into pod specs |
 | `S3_BUCKET` | *(empty)* | Session-data backup bucket; with `S3_SECRET_NAME` set, enables preflight restore + backup sidecar |
@@ -164,95 +165,99 @@ add `?force=true` to delete anyway.
 
 ## OpenCode Plugin
 
-Use the `opencode-k8s-workspaces` npm plugin to create workspaces from OpenCode:
+The controller embeds the plugin (`packages/plugin`) and seeds it into every
+workspace pod. Desktop clients load it from a local checkout:
 
-```json
+```jsonc
 {
-  "plugin": [
-    [
-      "opencode-k8s-workspaces",
-      {
-        "host": "https://opencode-controller.example.com"
-      }
-    ]
+  "plugins": [
+    {
+      "package": "/path/to/openkube/packages/plugin",
+      "options": { "host": "https://opencode-controller.example.com" }
+    }
   ]
 }
 ```
 
-Then press `Ctrl+P`, type `warp`, and select **Kubernetes**.
+Plugins load into the opencode **server** process, so everything the plugin
+provides is available in every client of that server — the TUI, the web UI
+served by a workspace pod, and the IDE extension. Two ways to get it loaded:
 
-### Managing Projects from Any Client (TUI, Web UI, IDE)
-
-The same plugin registers project management, so you never need `curl`:
-
-| Slash command | What it does |
-|---|---|
-| `/projects` | List registered projects |
-| `/project-add <name> [description]` | Register a new project (id derived from name) |
-| `/project-remove <id>` | Delete a project (asks before forcing if workspaces are attached) |
-
-The plugin also exposes `project_list`, `project_create`, and `project_delete`
-as agent tools, so natural language works too: *"add a project called
-terraform-cloud for my AWS workspaces"*.
-
-Plugins load into the opencode **server** process, so everything above is
-available in every client of that server — the TUI, the web UI served by a
-workspace pod, and the IDE extension. Two ways to get the plugin loaded:
-
-- **Desktop TUI** — drop a loader file in `~/.config/opencode/plugins/` that
-  imports `packages/plugin/src/index.ts` and passes your controller `host`
+- **Desktop TUI** — register the local checkout as a plugin (the `package`
+  path above) with your controller `host` in options
 - **Inside workspace pods (Web UI)** — set `CONTROLLER_API_URL` on the
-  controller deployment. The controller embeds the plugin sources
-  (`packages/plugin`), keeps them in a ConfigMap called `openkube-plugin`,
-  and every workspace pod seeds them into its opencode config directory at
-  startup with `OPENKUBE_HOST` pointing back at the controller. opencode
-  auto-loads the plugin — no npm package, no custom image required
+  controller deployment. The controller keeps the plugin sources in a
+  ConfigMap called `openkube-plugin` and every workspace pod seeds them into
+  its opencode config directory at startup with `OPENKUBE_HOST` pointing back
+  at the controller. opencode auto-loads the plugin — no custom image needed
 
 The plugin resolves its API endpoint as: explicit `host` option → `OPENKUBE_HOST`
 env → error, so the in-pod path needs no config file at all.
 
-On top of the project tools, the seeded plugin also:
+What the plugin provides:
 
-- **Injects a base prompt** into every session of the server (cluster context,
-  repo ownership, engineering rules) via `experimental.chat.system.transform`.
+- `project_list`, `project_create`, and `project_delete` agent tools plus the
+  `/projects`, `/project-add`, and `/project-remove` slash commands, so you
+  never need `curl` for project management. Natural language works too:
+  *"add a project called terraform-cloud for my AWS workspaces"*.
+- **Injects a base prompt** into every session of the server (cluster
+  context, repo ownership, engineering rules) via a V2 session hook.
   Replace the whole block per deployment with the `OPENKUBE_BASE_PROMPT` env
   var on the workspace pod.
 - **Defaults workspace permissions** so agents don't get prompted for their
   own volumes: `external_directory` allows `/data/**`, `/workspace/**` and
-  `~/**`; `bash` allows everything except destructive (`sudo`, `rm -rf`) and
+  `~/**`; `shell` allows everything except destructive (`sudo`, `rm -rf`) and
   dependency-installing commands (`npm`, `apk`, `pip`, `go install`,
-  `helm repo add`), which stay on `ask`/`deny`. Explicit user config always
-  wins over these defaults.
+  `helm repo add`), which stay on `ask`/`deny`. These rules are prepended,
+  so explicit user config always wins on ties.
 
-> Note: the plugin sources in this repo are the ones the controller seeds.
-> The third-party `opencode-k8s-workspaces` npm package is **not** used by
-> workspace pods and may lag behind.
+### Workspaces
 
-Requires a controller build that includes the `/projects` API (>= the version
-shipped with PR #24).
+OpenCode 2 removed the V1 plugin surface for registering remote workspace
+providers, so workspaces are created through the controller API and then
+connected to like any remote server:
+
+```
+POST /workspaces  {"id": "...", "name": "...", "projectID": "...", "gitUrl": "..."}
+```
+
+The web UI of a running pod serves the full client at the workspace URL.
+
+### Signing In
+
+When `WORKSPACE_SERVER_PASSWORD` is set, the controller derives a stable
+per-workspace OpenCode server password, delivers it to the pod, and mints
+single-use connect links so no human ever types that password:
+
+```bash
+curl -H "Authorization: Bearer $OPENKUBE_API_TOKEN" \
+  "$CONTROLLER_API_URL/workspaces/<id>/pair"
+```
+
+The response carries the one-shot link and its lifetime:
+
+```json
+{"url": "https://<id>.workspaces.example/auth/connect/<code>", "expires_in": 300}
+```
+
+Opening the link signs the browser in with a session cookie that lasts
+30 days; the same link works in the mobile app's server field. The link is
+valid for one use for five minutes. Rotating the master password re-derives
+every workspace password and signs all sessions out. Without it, pods fall
+back to the server's per-start generated password and `pair` answers `503`.
 
 ### Git Clone Credentials
 
-For private repositories, the plugin auto-detects HTTPS remotes and uses your git credential helper. If the credential helper is not available, set a clone token:
-
-```json
-{
-  "plugin": [
-    [
-      "opencode-k8s-workspaces",
-      {
-        "host": "https://opencode-controller.example.com",
-        "cloneToken": "{env:OPENCODE_K8S_GIT_CLONE_TOKEN}"
-      }
-    ]
-  ]
-}
-```
-
-Then set the environment variable:
+Preflight clones private repositories with the git credential helper when
+one is available. Otherwise pass `cloneToken` in the workspace-create
+request body (the controller API accepts it directly):
 
 ```bash
-export OPENCODE_K8S_GIT_CLONE_TOKEN=ghp_xxx
+curl -X POST "$OPENKUBE_HOST/workspaces" \
+  -H "Authorization: Bearer $OPENKUBE_API_TOKEN" \
+  -d '{"id": "private-repo", "name": "Private Repo", "projectID": "infra",
+       "gitUrl": "https://github.com/vlkyrylenko/private.git",
+       "cloneToken": "ghp_xxx"}'
 ```
 
 ## Deployment

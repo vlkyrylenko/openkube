@@ -6,6 +6,9 @@ import (
 	"testing"
 
 	"github.com/vlkyrylenko/openkube/internal/k8s"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
 func TestAuthMiddleware(t *testing.T) {
@@ -49,5 +52,22 @@ func TestAuthMiddleware(t *testing.T) {
 	authOff.ServeHTTP(rec, r)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("auth disabled: want 200, got %d", rec.Code)
+	}
+}
+
+func TestPairWorkspaceNotFound(t *testing.T) {
+	s := runtime.NewScheme()
+	if err := corev1.AddToScheme(s); err != nil {
+		t.Fatalf("register corev1: %v", err)
+	}
+	c := fake.NewClientBuilder().WithScheme(s).Build()
+	m := k8s.NewManager(c, k8s.Config{Namespace: "ns", WorkspaceHost: "ws.test"})
+	srv := NewServer(m, k8s.Config{Namespace: "ns", WorkspaceHost: "ws.test"}, "127.0.0.1:0")
+
+	r := httptest.NewRequest(http.MethodGet, "/workspaces/ghost/pair", nil)
+	rec := httptest.NewRecorder()
+	srv.Handler.ServeHTTP(rec, r)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("pair unknown workspace: want 404, got %d", rec.Code)
 	}
 }

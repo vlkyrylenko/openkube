@@ -24,12 +24,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Detect base image version
+      - name: Detect OpenCode version
         id: base
         run: |
-          version=$(grep -m1 -oE 'ghcr\.io/anomalyco/opencode:[0-9a-zA-Z._-]+' images/opencode/Dockerfile | cut -d: -f2)
+          version=$(grep -m1 -oE 'ARG OPENCODE_VERSION=[0-9a-zA-Z._-]+' images/opencode/Dockerfile | cut -d= -f2)
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "Base version: $version"
+          echo "OpenCode version: $version"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4

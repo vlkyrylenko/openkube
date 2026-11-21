@@ -15,6 +15,9 @@
 package podspec
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strconv"
 	"strings"
@@ -59,6 +62,15 @@ type Settings struct {
 // RestoreEnabled reports whether S3 restore/backup is fully configured.
 func (s Settings) RestoreEnabled() bool {
 	return s.S3Bucket != "" && s.S3SecretName != ""
+}
+
+func WorkspaceServerPassword(master, workspaceName string) string {
+	if master == "" {
+		return ""
+	}
+	mac := hmac.New(sha256.New, []byte(master))
+	mac.Write([]byte("opencode/workspace/" + workspaceName))
+	return hex.EncodeToString(mac.Sum(nil))
 }
 
 // Request is the per-workspace input CreateWorkspace computed.
@@ -107,7 +119,7 @@ command -v git >/dev/null 2>&1 || { echo "preflight image lacks git; set WORKSPA
 ( cd /workspace && {{.CloneCmd}} ) & pid_clone=$!
 {{- end}}
 {{- if .Restore}}
-( if [ -f /data/opencode.db ]; then echo "Session database already exists, skipping restore"; else echo "Restoring session data from S3..."; aws s3 sync s3://{{.Bucket}}/workspaces/{{.Name}} /data{{.Excludes}} || echo "No data in S3 yet, continuing..."; fi ) & pid_restore=$!
+( if [ -f /data/opencode/opencode.db ]; then echo "Session database already exists, skipping restore"; else echo "Restoring session data from S3..."; aws s3 sync s3://{{.Bucket}}/workspaces/{{.Name}} /data{{.Excludes}} || echo "No data in S3 yet, continuing..."; fi ) & pid_restore=$!
 {{- end}}
 {{- if .Restore}}
 wait "$pid_restore"
@@ -116,16 +128,15 @@ wait "$pid_restore"
 wait "$pid_clone"
 {{- end}}
 {{.MarkerCmd}}
+
+if [ -d /home/opencode/.config/opencode/agents ]; then
+  mkdir -p /data/opencode/agents
+  cp -f /home/opencode/.config/opencode/agents/*.md /data/opencode/agents/
+fi
 {{- if .Seed}}
 
-# The plugin TS files come from the openkube-plugin ConfigMap, which the
-# controller keeps in sync with its own embedded copy. opencode runs
-# ` + "`bun install`" + ` against the config-dir package.json at startup, so
-# @opencode-ai/plugin resolves for the plugin.
 mkdir -p /data/opencode/plugins
 cp -f /seed/index.ts /data/opencode/plugins/openkube.ts
-cp -f /seed/types.ts /data/opencode/plugins/types.ts
-[ -f /data/opencode/package.json ] || cp /seed/package.json /data/opencode/package.json
 {{- end}}`))
 
 // preflightExcludes renders the shared patterns as shell-quoted aws flags,

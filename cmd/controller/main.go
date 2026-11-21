@@ -25,7 +25,7 @@ func main() {
 	namespace := getEnv("K8S_NAMESPACE", "opencode-workspaces")
 	workspaceHost := getEnv("WORKSPACE_HOST", "workspaces.127.0.0.1.sslip.io")
 	ttlMinutes, _ := strconv.Atoi(getEnv("WORKSPACE_TTL_MINUTES", "60"))
-	defaultImage := getEnv("DEFAULT_IMAGE", "ghcr.io/anomalyco/opencode:latest")
+	defaultImage := getEnv("DEFAULT_IMAGE", "ghcr.io/vlkyrylenko/openkube/opencode:latest")
 	gatewayName := getEnv("GATEWAY_NAME", "gateway")
 	gatewayNamespace := getEnv("GATEWAY_NAMESPACE", "gateway-system")
 	gatewaySection := getEnv("GATEWAY_SECTION", "https")
@@ -39,6 +39,7 @@ func main() {
 	apiToken := getEnv("OPENKUBE_API_TOKEN", "")
 	apiTokenSecretName := getEnv("OPENKUBE_API_TOKEN_SECRET_NAME", "")
 	setupImage := getEnv("WORKSPACE_SETUP_IMAGE", "")
+	serverPassword := getEnv("WORKSPACE_SERVER_PASSWORD", "")
 	backupImage := getEnv("BACKUP_IMAGE", "")
 	gitDepth, err := strconv.Atoi(getEnv("WORKSPACE_GIT_DEPTH", "1"))
 	if err != nil || gitDepth < 0 {
@@ -65,6 +66,7 @@ func main() {
 		APITokenSecretName: apiTokenSecretName,
 		SetupImage:         setupImage,
 		GitDepth:           gitDepth,
+		ServerPassword:     serverPassword,
 	}
 
 	restCfg, err := config.GetConfig()
