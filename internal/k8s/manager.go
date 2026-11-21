@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	stderrors "errors"
 	"fmt"
@@ -226,6 +227,23 @@ func SanitizeName(id string) string {
 	return s
 }
 
+func (m *Manager) routeAuthFilters(name string) []gatewayv1.HTTPRouteFilter {
+	pw := podspec.WorkspaceServerPassword(m.cfg.ServerPassword, name)
+	if pw == "" {
+		return nil
+	}
+	authz := "Basic " + base64.StdEncoding.EncodeToString([]byte("opencode:"+pw))
+	return []gatewayv1.HTTPRouteFilter{{
+		Type: gatewayv1.HTTPRouteFilterRequestHeaderModifier,
+		RequestHeaderModifier: &gatewayv1.HTTPHeaderFilter{
+			Set: []gatewayv1.HTTPHeader{{
+				Name:  gatewayv1.HTTPHeaderName("Authorization"),
+				Value: authz,
+			}},
+		},
+	}}
+}
+
 // CreateWorkspaceInput is the internal input for CreateWorkspace.
 type CreateWorkspaceInput struct {
 	ID             string
@@ -398,6 +416,7 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 			},
 			Rules: []gatewayv1.HTTPRouteRule{
 				{
+					Filters: m.routeAuthFilters(name),
 					BackendRefs: []gatewayv1.HTTPBackendRef{
 						{
 							BackendRef: gatewayv1.BackendRef{

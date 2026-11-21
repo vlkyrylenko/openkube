@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"context"
+	"encoding/base64"
 	stderrors "errors"
 	"io"
 	"net/http"
@@ -406,4 +407,58 @@ func TestPairLink(t *testing.T) {
 	if _, _, err := off.PairLink(context.Background(), "alpha"); !stderrors.Is(err, ErrPairDisabled) {
 		t.Fatalf("expected ErrPairDisabled, got %v", err)
 	}
+}
+
+func TestRouteCarriesAuthFilter(t *testing.T) {
+	ctx := context.Background()
+	c := fake.NewClientBuilder().WithScheme(testScheme(t)).Build()
+	m := NewManager(c, Config{
+		Namespace:      "opencode-workspaces",
+		WorkspaceHost:  "ws.test",
+		Image:          "img",
+		ServerPassword: "master",
+	})
+	if err := m.CreateWorkspace(ctx, &CreateWorkspaceInput{ID: "filt", Name: "Filt", ProjectID: "p"}); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	route := &gatewayv1.HTTPRoute{}
+	if err := c.Get(ctx, types.NamespacedName{Name: "filt", Namespace: "opencode-workspaces"}, route); err != nil {
+		t.Fatalf("get route: %v", err)
+	}
+	if len(route.Spec.Rules) != 1 || len(route.Spec.Rules[0].Filters) != 1 {
+		t.Fatalf("expected one auth filter, got %+v", route.Spec.Rules)
+	}
+	f := route.Spec.Rules[0].Filters[0]
+	if f.Type != gatewayv1.HTTPRouteFilterRequestHeaderModifier || f.RequestHeaderModifier == nil || len(f.RequestHeaderModifier.Set) != 1 {
+		t.Fatalf("unexpected filter shape %+v", f)
+	}
+	h := f.RequestHeaderModifier.Set[0]
+	if string(h.Name) != "Authorization" {
+		t.Fatalf("header name %q", h.Name)
+	}
+	want, err := authHeaderFor("master", "filt")
+	if err != nil {
+		t.Fatalf("expectation: %v", err)
+	}
+	if h.Value != want {
+		t.Fatalf("header value mismatch")
+	}
+
+	c2 := fake.NewClientBuilder().WithScheme(testScheme(t)).Build()
+	m2 := NewManager(c2, Config{Namespace: "opencode-workspaces", WorkspaceHost: "ws.test", Image: "img"})
+	if err := m2.CreateWorkspace(ctx, &CreateWorkspaceInput{ID: "bare", Name: "Bare", ProjectID: "p"}); err != nil {
+		t.Fatalf("create bare: %v", err)
+	}
+	route2 := &gatewayv1.HTTPRoute{}
+	if err := c2.Get(ctx, types.NamespacedName{Name: "bare", Namespace: "opencode-workspaces"}, route2); err != nil {
+		t.Fatalf("get route2: %v", err)
+	}
+	if len(route2.Spec.Rules[0].Filters) != 0 {
+		t.Fatalf("expected no filters without server password, got %+v", route2.Spec.Rules[0].Filters)
+	}
+}
+
+func authHeaderFor(master, name string) (string, error) {
+	b := base64.StdEncoding.EncodeToString([]byte("opencode:" + podspec.WorkspaceServerPassword(master, name)))
+	return "Basic " + b, nil
 }
