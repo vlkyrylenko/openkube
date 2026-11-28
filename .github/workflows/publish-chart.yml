@@ -1,0 +1,124 @@
+name: Publish Helm Chart
+
+# Helm chart releases are decoupled from the code releases
+# (release.yml / cocogitto): the chart is versioned by its own Chart.yaml
+# version, published to GHCR on any change under charts/, and gets its own
+# git tag + GitHub Release. Bump charts/opencode-k8s-controller/Chart.yaml
+# to cut a chart release; code releases never touch chart versioning.
+
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - 'charts/**'
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+  packages: write
+
+env:
+  REPO: ${{ github.repository }}
+
+jobs:
+  detect-changes:
+    name: Detect Changed Charts
+    runs-on: ubuntu-latest
+    outputs:
+      charts: ${{ steps.changed.outputs.charts }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect changed charts
+        id: changed
+        run: |
+          CHARTS="[]"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            CHARTS=$(find charts -maxdepth 1 -mindepth 1 -type d -exec basename {} \; | jq -R -s -c 'split("\n") | map(select(length > 0))')
+          else
+            CHANGED_DIRS=$(git diff --name-only ${{ github.event.before }} ${{ github.sha }} -- charts/ | cut -d/ -f2 | sort -u)
+            if [ -n "$CHANGED_DIRS" ]; then
+              CHARTS=$(echo "$CHANGED_DIRS" | jq -R -s -c 'split("\n") | map(select(length > 0))')
+            fi
+          fi
+          echo "charts=${CHARTS}" >> $GITHUB_OUTPUT
+          echo "Changed charts: ${CHARTS}"
+
+  publish:
+    name: Publish ${{ matrix.chart }}
+    runs-on: ubuntu-latest
+    needs: detect-changes
+    if: needs.detect-changes.outputs.charts != '[]' && needs.detect-changes.outputs.charts != ''
+    strategy:
+      matrix:
+        chart: ${{ fromJson(needs.detect-changes.outputs.charts) }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: "v3.17.0"
+
+      - name: Extract chart metadata
+        id: meta
+        run: |
+          CHART_NAME=$(yq e '.name' charts/${{ matrix.chart }}/Chart.yaml)
+          CHART_VERSION=$(yq e '.version' charts/${{ matrix.chart }}/Chart.yaml)
+          APP_VERSION=$(yq e '.appVersion' charts/${{ matrix.chart }}/Chart.yaml)
+          echo "name=${CHART_NAME}" >> $GITHUB_OUTPUT
+          echo "version=${CHART_VERSION}" >> $GITHUB_OUTPUT
+          echo "app_version=${APP_VERSION}" >> $GITHUB_OUTPUT
+          echo "Chart: ${CHART_NAME} v${CHART_VERSION} (app: ${APP_VERSION})"
+
+      - name: Log in to GitHub Container Registry
+        run: |
+          echo ${{ secrets.GITHUB_TOKEN }} | helm registry login ghcr.io -u ${{ github.actor }} --password-stdin
+
+      - name: Package Helm chart
+        run: |
+          helm package charts/${{ matrix.chart }} --destination .helm-packages
+
+      - name: Push Helm chart to GHCR
+        run: |
+          helm push .helm-packages/${{ steps.meta.outputs.name }}-${{ steps.meta.outputs.version }}.tgz \
+            oci://ghcr.io/${{ env.REPO }}/charts
+
+      - name: Create Git tag
+        run: |
+          TAG="${{ steps.meta.outputs.name }}-v${{ steps.meta.outputs.version }}"
+          git fetch --tags
+          if ! git rev-parse "$TAG" >/dev/null 2>&1; then
+            git tag "$TAG"
+            git push origin "$TAG"
+          else
+            echo "Tag ${TAG} already exists, skipping"
+          fi
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.name }}-v${{ steps.meta.outputs.version }}
+          name: "${{ steps.meta.outputs.name }} v${{ steps.meta.outputs.version }}"
+          body: |
+            ## Helm Chart: ${{ steps.meta.outputs.name }}
+
+            - **Chart Version:** ${{ steps.meta.outputs.version }}
+            - **App Version:** ${{ steps.meta.outputs.app_version }}
+            - **Registry:** `oci://ghcr.io/${{ env.REPO }}/charts`
+
+            ### Install
+
+            ```bash
+            helm install ${{ steps.meta.outputs.name }} \
+              oci://ghcr.io/${{ env.REPO }}/charts/${{ steps.meta.outputs.name }} \
+              --version ${{ steps.meta.outputs.version }}
+            ```
+          make_latest: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

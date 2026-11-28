@@ -11,6 +11,16 @@ helm install opencode charts/opencode-k8s-controller \
   --set config.gatewayName=my-gateway --set config.gatewayNamespace=gateway-system
 ```
 
+Chart releases are decoupled from code releases: versioned solely by
+`Chart.yaml`, published to GHCR OCI on changes under `charts/`, and tagged
+`openkube-controller-v<chart-version>` with its own GitHub Release.
+
+```sh
+# Published chart
+helm install opencode \
+  oci://ghcr.io/vlkyrylenko/openkube/charts/opencode-k8s-controller --version <chart-version>
+```
+
 The controller namespace (`--namespace`) must already exist; only the
 **workspace** namespace is created by this chart.
 
