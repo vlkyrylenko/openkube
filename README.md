@@ -39,10 +39,10 @@ consumer can never drift silently.
 
 Idle workspaces are automatically cleaned up after a configurable TTL (default 60 min).
 
-> Tip: pin `DEFAULT_IMAGE` (and your Helm `image.tag`) to a version tag like
-> `ghcr.io/vlkyrylenko/openkube/opencode:2.3.2` rather than `latest`. A `:latest`
-> tag forces `ImagePullPolicy: Always`, adding a registry round trip to every
-> workspace pod start even when the image is already cached on the node.
+> OpenCode workspace images published from this repository float on `:latest`.
+> Deployment pickup is handled by argocd-image-updater (digest strategy), and
+> `:latest` makes Kubernetes default to `PullAlways`, so a new CI build rolls
+> out without a chart bump.
 
 ## Configuration
 
@@ -68,7 +68,7 @@ Environment variables:
 | `S3_REGION` | `ca-central-1` | AWS region for the bucket |
 | `S3_SECRET_NAME` | *(empty)* | Secret (keys `access_key_id`, `secret_access_key`) injected as AWS creds for restore/backup |
 | `S3_BACKUP_INTERVAL` | `300` | Seconds between sidecar backup passes |
-| `BACKUP_IMAGE` | `ghcr.io/vlkyrylenko/openkube/backup:latest` | Image running the `openkube-backup` sidecar; pin a tag or digest from `.github/workflows/build-backup.yml` |
+| `BACKUP_IMAGE` | `ghcr.io/vlkyrylenko/openkube/backup:latest` | Image running the `openkube-backup` sidecar |
 
 ## Authentication
 
