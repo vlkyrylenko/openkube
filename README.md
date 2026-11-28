@@ -4,6 +4,11 @@
 
 OpenCode Kubernetes workspace controller — spin up remote OpenCode workspaces in Kubernetes.
 
+> **Status: alpha.** Experimental, single-tenant by design, intended for
+> evaluation and homelab use. See [SECURITY.md](SECURITY.md) for required
+> deployment hardening and the documented limitations before exposing it to
+> anything you care about.
+
 ## Architecture
 
 The controller creates per-workspace resources in your cluster:
