@@ -24,7 +24,8 @@ env:
 jobs:
   detect-changes:
     name: Detect Changed Charts
-    runs-on: ubuntu-latest
+    # Temporary: runs on the custom runner while the repository is private.
+    runs-on: gha-runners-openkube
     outputs:
       charts: ${{ steps.changed.outputs.charts }}
     steps:
@@ -50,7 +51,8 @@ jobs:
 
   publish:
     name: Publish ${{ matrix.chart }}
-    runs-on: ubuntu-latest
+    # Temporary: runs on the custom runner while the repository is private.
+    runs-on: gha-runners-openkube
     needs: detect-changes
     if: needs.detect-changes.outputs.charts != '[]' && needs.detect-changes.outputs.charts != ''
     strategy:
