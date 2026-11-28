@@ -42,8 +42,7 @@ Idle workspaces are automatically cleaned up after a configurable TTL (default 6
 > OpenCode workspace images published from this repository float on `:latest`.
 > Deployment pickup is handled by argocd-image-updater (digest strategy), and
 > `:latest` makes Kubernetes default to `PullAlways`, so a new CI build rolls
-> out without a chart bump. Pin a version tag only if you prefer trading
-> freshness for a registry round trip at workspace pod start.
+> out without a chart bump.
 
 ## Configuration
 
@@ -69,7 +68,7 @@ Environment variables:
 | `S3_REGION` | `ca-central-1` | AWS region for the bucket |
 | `S3_SECRET_NAME` | *(empty)* | Secret (keys `access_key_id`, `secret_access_key`) injected as AWS creds for restore/backup |
 | `S3_BACKUP_INTERVAL` | `300` | Seconds between sidecar backup passes |
-| `BACKUP_IMAGE` | `ghcr.io/vlkyrylenko/openkube/backup:latest` | Image running the `openkube-backup` sidecar; pin a tag or digest from `.github/workflows/build-backup.yml` |
+| `BACKUP_IMAGE` | `ghcr.io/vlkyrylenko/openkube/backup:latest` | Image running the `openkube-backup` sidecar |
 
 ## Authentication
 
