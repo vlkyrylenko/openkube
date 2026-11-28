@@ -7,6 +7,7 @@ import (
 
 	"github.com/vlkyrylenko/openkube/internal/backup"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/utils/ptr"
 )
 
 func baseRequest() Request {
@@ -59,10 +60,10 @@ func TestBuildPreflightMergedAndParallel(t *testing.T) {
 			t.Fatalf("preflight script missing %q:\n%s", want, script)
 		}
 	}
-	if !strings.Contains(script, `git clone --branch "main" --single-branch --depth 1 "https://github.com/acme/app" .`) {
+	if !strings.Contains(script, `git clone --branch 'main' --single-branch --depth 1 'https://github.com/acme/app' .`) {
 		t.Fatalf("missing shallow clone command:\n%s", script)
 	}
-	if !strings.Contains(script, "aws s3 sync s3://bkt/workspaces/ws-perf /data") ||
+	if !strings.Contains(script, "aws s3 sync 's3://bkt/workspaces/ws-perf' /data") ||
 		!strings.Contains(script, `--exclude "worktrees/*"`) {
 		t.Fatalf("missing restore command:\n%s", script)
 	}
@@ -296,5 +297,85 @@ func TestWorkspaceServerPassword(t *testing.T) {
 	}
 	if a == WorkspaceServerPassword("other-master", "alpha") {
 		t.Fatal("password must depend on the master secret")
+	}
+}
+
+func TestPreflightShellQuoting(t *testing.T) {
+	s := Settings{Namespace: "ns", S3Bucket: "bkt", S3SecretName: "creds"}
+	r := baseRequest()
+	r.Name = "ws-inject"
+	r.ProjectID = "p'; rm -rf /; echo '"
+	r.GitURL = "https://github.com/acme/app"
+	r.GitBranch = "main'; curl evil; echo '"
+	r.LocalDirectory = "/home/x'; touch /pwned; echo '"
+
+	script := Build(s, r).Spec.InitContainers[0].Args[0]
+
+	// Every user-controlled value must appear in its fully sh-escaped form:
+	// the payload may still *appear* in the script, but always inside a
+	// quoting context it cannot terminate.
+	if !strings.Contains(script, shQuote(r.ProjectID)) {
+		t.Fatalf("projectID not sh-escaped:\n%s", script)
+	}
+	if !strings.Contains(script, shQuote(r.GitBranch)) {
+		t.Fatalf("branch not sh-escaped:\n%s", script)
+	}
+	if !strings.Contains(script, shQuote(r.LocalDirectory)) {
+		t.Fatalf("localDirectory not sh-escaped:\n%s", script)
+	}
+	// The old interpolation formats (raw double quotes) must be gone.
+	for _, bad := range []string{`--branch "main`, `echo 'p';`} {
+		if strings.Contains(script, bad) {
+			t.Fatalf("preflight script still interpolates raw value %q:\n%s", bad, script)
+		}
+	}
+	if !strings.Contains(script, `s3://bkt/workspaces/ws-inject`) {
+		t.Fatalf("restore source missing:\n%s", script)
+	}
+}
+
+func TestShQuote(t *testing.T) {
+	cases := map[string]string{
+		"plain":                `'plain'`,
+		"it's":                 `'it'\''s'`,
+		"a'; rm -rf /; echo '": `'a'\''; rm -rf /; echo '\'''`,
+	}
+	for in, want := range cases {
+		if got := shQuote(in); got != want {
+			t.Errorf("shQuote(%q) = %s, want %s", in, got, want)
+		}
+	}
+}
+
+func TestPodSecurityDefaults(t *testing.T) {
+	s := Settings{Namespace: "ns"}
+	pod := Build(s, baseRequest())
+
+	if pod.Spec.AutomountServiceAccountToken == nil || *pod.Spec.AutomountServiceAccountToken {
+		t.Fatal("workspace pods must not automount a service account token")
+	}
+	sc := pod.Spec.SecurityContext
+	if sc == nil || sc.RunAsNonRoot == nil || !*sc.RunAsNonRoot {
+		t.Fatal("runAsNonRoot must default to true")
+	}
+	if sc.SeccompProfile == nil || sc.SeccompProfile.Type != corev1.SeccompProfileTypeRuntimeDefault {
+		t.Fatal("seccomp must default to RuntimeDefault")
+	}
+	all := append(append([]corev1.Container{}, pod.Spec.Containers...), pod.Spec.InitContainers...)
+	for _, c := range all {
+		if c.SecurityContext == nil || c.SecurityContext.AllowPrivilegeEscalation == nil || *c.SecurityContext.AllowPrivilegeEscalation {
+			t.Fatalf("container %q must set allowPrivilegeEscalation=false", c.Name)
+		}
+		if c.SecurityContext.Capabilities == nil || len(c.SecurityContext.Capabilities.Drop) == 0 {
+			t.Fatalf("container %q must drop capabilities", c.Name)
+		}
+	}
+}
+
+func TestRunAsNonRootOverride(t *testing.T) {
+	s := Settings{Namespace: "ns", RunAsNonRoot: ptr.To(false)}
+	pod := Build(s, baseRequest())
+	if pod.Spec.SecurityContext.RunAsNonRoot == nil || *pod.Spec.SecurityContext.RunAsNonRoot {
+		t.Fatal("explicit RunAsNonRoot=false must be honored")
 	}
 }
