@@ -16,8 +16,6 @@ permissions:
 jobs:
   gitleaks:
     name: Secret scanning
-    # Hosted runner: this workflow runs on pull_request from forks once the
-    # repo is public.
     runs-on: ubuntu-latest
     permissions:
       contents: read

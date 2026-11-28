@@ -15,9 +15,6 @@ concurrency:
 jobs:
   lint-build:
     name: Lint and build
-    # GitHub-hosted runner on purpose: this workflow runs on pull_request,
-    # so once the repo is public, fork PR code would execute on a
-    # self-hosted runner. Do not move this job back to gha-runners-openkube.
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -61,9 +58,6 @@ jobs:
 
   test:
     name: Test
-    # GitHub-hosted runner on purpose: this workflow runs on pull_request,
-    # so once the repo is public, fork PR code would execute on a
-    # self-hosted runner. Do not move this job back to gha-runners-openkube.
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
