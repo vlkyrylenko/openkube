@@ -1,0 +1,69 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "commandcode/deepseek-v4.1-flash",
+  "default_agent": "sidekick",
+  "policies": [
+    { "action": "provider.use", "resource": "*", "effect": "deny" },
+    { "action": "provider.use", "resource": "opencode", "effect": "allow" },
+    { "action": "provider.use", "resource": "opencode-go", "effect": "allow" },
+    { "action": "provider.use", "resource": "commandcode", "effect": "allow" },
+    { "action": "integration.connect", "resource": "*", "effect": "deny" },
+    { "action": "integration.connect", "resource": "opencode", "effect": "allow" },
+    { "action": "integration.connect", "resource": "opencode-go", "effect": "allow" }
+  ],
+  "providers": {
+    "commandcode": {
+      "name": "Command Code",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "https://api.commandcode.ai/provider/v1",
+        "apiKey": "{env:COMMANDCODE_API_KEY}"
+      },
+      "models": {
+        "deepseek-v4.1-flash": {
+          "modelID": "deepseek/deepseek-v4.1-flash",
+          "name": "DeepSeek V4.1 Flash"
+        },
+        "deepseek-v4-pro": {
+          "modelID": "deepseek/deepseek-v4-pro",
+          "name": "DeepSeek V4 Pro"
+        },
+        "gpt-6-luna": {
+          "modelID": "gpt-6-luna",
+          "name": "GPT-6 Luna"
+        },
+        "glm-5.3": {
+          "modelID": "zai-org/GLM-5.3",
+          "name": "GLM-5.3"
+        },
+        "glm-5.3-flash": {
+          "modelID": "z-ai/glm-5.3-flash",
+          "name": "GLM-5.3 Flash"
+        },
+        "qwen3.8-flash": {
+          "modelID": "Qwen/Qwen3.8-Flash",
+          "name": "Qwen 3.8 Flash"
+        },
+        "kimi-k3.1-pro": {
+          "modelID": "moonshotai/Kimi-K3.1-Pro",
+          "name": "Kimi K3.1 Pro"
+        },
+        "kimi-k2.7-code": {
+          "modelID": "moonshotai/Kimi-K2.7-Code",
+          "name": "Kimi K2.7 Code"
+        },
+        "glyph-cluster-free": {
+          "modelID": "stealth/glyph-cluster:free",
+          "name": "Glyph Cluster Free"
+        }
+      }
+    }
+  },
+  "agents": {
+    "general": { "model": "commandcode/deepseek-v4.1-flash" },
+    "compaction": { "model": "commandcode/gpt-6-luna" },
+    "summary": { "model": "commandcode/gpt-6-luna" },
+    "title": { "model": "commandcode/gpt-6-luna" },
+    "build": { "disabled": true }
+  }
+}

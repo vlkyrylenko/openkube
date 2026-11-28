@@ -39,6 +39,7 @@ func main() {
 	apiToken := getEnv("OPENKUBE_API_TOKEN", "")
 	apiTokenSecretName := getEnv("OPENKUBE_API_TOKEN_SECRET_NAME", "")
 	setupImage := getEnv("WORKSPACE_SETUP_IMAGE", "")
+	primaryProvider := getEnv("PRIMARY_PROVIDER", "")
 	serverPassword := getEnv("WORKSPACE_SERVER_PASSWORD", "")
 	backupImage := getEnv("BACKUP_IMAGE", "")
 	gitDepth, err := strconv.Atoi(getEnv("WORKSPACE_GIT_DEPTH", "1"))
@@ -65,6 +66,7 @@ func main() {
 		APIToken:           apiToken,
 		APITokenSecretName: apiTokenSecretName,
 		SetupImage:         setupImage,
+		PrimaryProvider:    primaryProvider,
 		GitDepth:           gitDepth,
 		ServerPassword:     serverPassword,
 	}
@@ -107,6 +109,16 @@ func main() {
 			os.Exit(1)
 		}
 		slog.Info("workspace plugin seeding enabled", "controllerURL", controllerAPIURL)
+	}
+
+	if primaryProvider != "" {
+		if err := mgr.EnsureWorkspaceConfigMap(ctx); err != nil {
+			slog.Error("failed to seed openkube workspace config configmap", "error", err)
+			os.Exit(1)
+		}
+		if primaryProvider == "commandcode" {
+			slog.Info("workspace config seeding enabled", "primaryProvider", primaryProvider)
+		}
 	}
 
 	if ttlMinutes > 0 {
