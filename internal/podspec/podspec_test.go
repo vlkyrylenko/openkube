@@ -379,3 +379,35 @@ func TestRunAsNonRootOverride(t *testing.T) {
 		t.Fatal("explicit RunAsNonRoot=false must be honored")
 	}
 }
+
+func TestScopedWorkspaceTokenRoundTrip(t *testing.T) {
+	const master = "master-secret"
+	tok := ScopedWorkspaceToken(master, "ws-demo")
+	if !strings.HasPrefix(tok, "wst_ws-demo_") {
+		t.Fatalf("unexpected token format: %s", tok)
+	}
+	ws, ok := VerifyScopedWorkspaceToken(master, tok)
+	if !ok || ws != "ws-demo" {
+		t.Fatalf("round-trip failed: ws=%q ok=%v", ws, ok)
+	}
+
+	// Deterministic per workspace, distinct across workspaces.
+	if ScopedWorkspaceToken(master, "ws-demo") != tok {
+		t.Fatal("token derivation is not deterministic")
+	}
+	if ScopedWorkspaceToken(master, "ws-other") == tok {
+		t.Fatal("different workspaces must not share a token")
+	}
+
+	for _, bad := range []string{
+		"", tok + "x", "wst_wrong-sig", "master-token", "wst_" + ScopedWorkspaceToken(master, "ws-demo"),
+	} {
+		if _, ok := VerifyScopedWorkspaceToken(master, bad); ok {
+			t.Fatalf("bad token accepted: %q", bad)
+		}
+	}
+	// A token minted under a different master must not verify.
+	if _, ok := VerifyScopedWorkspaceToken("other-master", tok); ok {
+		t.Fatal("cross-master token accepted")
+	}
+}

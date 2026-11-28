@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/vlkyrylenko/openkube/internal/k8s"
+	"github.com/vlkyrylenko/openkube/internal/podspec"
 	"github.com/vlkyrylenko/openkube/internal/schema"
 )
 
@@ -304,9 +305,19 @@ func writeError(w http.ResponseWriter, status int, message string) {
 // authMiddleware enforces a static bearer token when OPENKUBE_API_TOKEN is
 // configured. With an empty token the API stays open (default, safe rollout).
 // /health is always public so kube probes keep working.
+//
+// When WorkspaceTokenMode is "scoped", per-workspace tokens (wst_* format,
+// derived by the controller itself) are additionally accepted — but only for
+// read/pair/delete on their own workspace. Everything else stays
+// master-token-only.
 func (s *Server) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.cfg.APIToken == "" || r.URL.Path == "/health" {
+		if r.URL.Path == "/health" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		// Master token unset: unauthenticated unless scoped-only mode is on.
+		if s.cfg.APIToken == "" && s.cfg.WorkspaceTokenMode != "scoped" {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -317,13 +328,56 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 			return
 		}
 		provided := strings.TrimPrefix(got, prefix)
-		if subtle.ConstantTimeCompare([]byte(provided), []byte(s.cfg.APIToken)) != 1 {
-			slog.Warn("unauthorized request", "path", r.URL.Path, "remote", r.RemoteAddr)
-			writeError(w, http.StatusUnauthorized, "invalid token")
+
+		if s.cfg.APIToken != "" && subtle.ConstantTimeCompare([]byte(provided), []byte(s.cfg.APIToken)) == 1 {
+			next.ServeHTTP(w, r)
 			return
 		}
-		next.ServeHTTP(w, r)
+
+		if s.cfg.WorkspaceTokenMode == "scoped" {
+			ws, ok := podspec.VerifyScopedWorkspaceToken(s.cfg.ServerPassword, provided)
+			if ok && scopedTokenAllowed(r.Method, r.URL.Path, ws) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if ok {
+				slog.Warn("scoped token out of scope", "path", r.URL.Path, "remote", r.RemoteAddr)
+				writeError(w, http.StatusForbidden, "scoped token may only manage its own workspace")
+				return
+			}
+		}
+		slog.Warn("unauthorized request", "path", r.URL.Path, "remote", r.RemoteAddr)
+		writeError(w, http.StatusUnauthorized, "invalid token")
 	})
+}
+
+// scopedTokenAllowed reports whether a per-workspace token may perform this
+// request. Workspace tokens may read, pair, and delete their own workspace
+// only — creating workspaces, listing others, or touching projects requires
+// the master token.
+func scopedTokenAllowed(method, path, workspace string) bool {
+	const prefix = "/workspaces/"
+	if workspace == "" || !strings.HasPrefix(path, prefix) {
+		return false
+	}
+	rest := strings.TrimPrefix(path, prefix)
+	id, suffix, hasSuffix := strings.Cut(rest, "/")
+	if podspec.SanitizeWorkspaceName(id) != workspace {
+		return false
+	}
+	if hasSuffix {
+		// The only sub-resource a workspace may reach is its own pairing
+		// link (the in-pod UI mints connect links through it).
+		if suffix != "pair" || method != http.MethodGet {
+			return false
+		}
+		return true
+	}
+	switch method {
+	case http.MethodGet, http.MethodDelete:
+		return true
+	}
+	return false
 }
 
 func corsMiddleware(next http.Handler) http.Handler {

@@ -46,8 +46,6 @@ const (
 	workspaceConfigMapName = "openkube-config"
 )
 
-var nonDNS = regexp.MustCompile(`[^a-z0-9\-.]`)
-
 // Sentinel errors for request-level validation. The API layer maps these to
 // 4xx responses instead of a generic 500.
 var (
@@ -110,6 +108,16 @@ type Config struct {
 	// podspec.Settings.RunAsNonRoot. Pointer so the secure default applies
 	// even when the controller env var is unset.
 	RunAsNonRoot *bool
+
+	// WorkspaceTokenMode selects what credential workspace pods receive for
+	// OPENKUBE_API_TOKEN:
+	//   "master" (default): the deployment-wide API token via
+	//     OPENKUBE_API_TOKEN / OPENKUBE_API_TOKEN_SECRET_NAME (historical
+	//     behavior — a compromised pod holds full controller access).
+	//   "scoped": a per-workspace HMAC token (podspec.ScopedWorkspaceToken)
+	//     that only authorizes managing its own workspace. Requires
+	//     ServerPassword as the derivation key.
+	WorkspaceTokenMode string
 
 	// ControllerAPIURL is the in-cluster URL of this controller's API
 	// (e.g. http://opencode-k8s-controller.example.svc:3000). When set,
@@ -299,13 +307,7 @@ func (m *Manager) expiresAt() string {
 
 // SanitizeName converts an ID to a valid Kubernetes name.
 func SanitizeName(id string) string {
-	s := strings.ToLower(id)
-	s = nonDNS.ReplaceAllString(s, "-")
-	s = strings.Trim(s, "-")
-	s = strings.ReplaceAll(s, "..", ".")
-	for strings.Contains(s, "--") {
-		s = strings.ReplaceAll(s, "--", "-")
-	}
+	s := podspec.SanitizeWorkspaceName(id)
 	if s == "" {
 		s = "ws"
 	}
@@ -483,7 +485,16 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 		// than let it boot credential-less into silent 401s) and never
 		// written into the pod spec; otherwise fall back to the plain value
 		// (convenient for dev, visible via `kubectl get pod -o yaml`).
-		if m.cfg.APITokenSecretName != "" {
+		if m.cfg.WorkspaceTokenMode == "scoped" {
+			// Per-workspace token: a compromised pod can only read, pair,
+			// or delete its own workspace — never create new ones or touch
+			// other workspaces/projects. Derived locally, so no secret
+			// object or secretKeyRef is involved.
+			envVars = append(envVars, corev1.EnvVar{
+				Name:  "OPENKUBE_API_TOKEN",
+				Value: podspec.ScopedWorkspaceToken(m.cfg.ServerPassword, name),
+			})
+		} else if m.cfg.APITokenSecretName != "" {
 			envVars = append(envVars, corev1.EnvVar{
 				Name: "OPENKUBE_API_TOKEN",
 				ValueFrom: &corev1.EnvVarSource{

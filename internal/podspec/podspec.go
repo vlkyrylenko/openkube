@@ -17,8 +17,10 @@ package podspec
 import (
 	"crypto/hmac"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"text/template"
@@ -77,6 +79,8 @@ func (s Settings) RestoreEnabled() bool {
 	return s.S3Bucket != "" && s.S3SecretName != ""
 }
 
+// WorkspaceServerPassword is the OpenCode server password for one workspace,
+// derived from the master secret. Public so pairing code and tests agree.
 func WorkspaceServerPassword(master, workspaceName string) string {
 	if master == "" {
 		return ""
@@ -84,6 +88,39 @@ func WorkspaceServerPassword(master, workspaceName string) string {
 	mac := hmac.New(sha256.New, []byte(master))
 	mac.Write([]byte("opencode/workspace/" + workspaceName))
 	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// ScopedWorkspaceToken is the per-workspace controller API token handed to
+// workspace pods when OPENKUBE_WORKSPACE_TOKEN_MODE=scoped. Unlike the
+// master API token, it only authorizes managing its own workspace, so a
+// compromised pod (e.g. via prompt injection in a cloned repo) cannot
+// create workspaces, delete other workspaces, or touch projects.
+func ScopedWorkspaceToken(master, workspaceName string) string {
+	if master == "" {
+		return ""
+	}
+	mac := hmac.New(sha256.New, []byte(master))
+	mac.Write([]byte("opencode/scoped-token/" + workspaceName))
+	return "wst_" + workspaceName + "_" + hex.EncodeToString(mac.Sum(nil))
+}
+
+// VerifyScopedWorkspaceToken checks a bearer token against the per-workspace
+// scoped token space and returns the workspace it belongs to. ok=false for
+// any master-format or malformed token.
+func VerifyScopedWorkspaceToken(master, token string) (workspace string, ok bool) {
+	if master == "" || !strings.HasPrefix(token, "wst_") {
+		return "", false
+	}
+	rest := strings.TrimPrefix(token, "wst_")
+	name, sig, ok := strings.Cut(rest, "_")
+	if !ok || name == "" || sig == "" || !dnsNameRe.MatchString(name) {
+		return "", false
+	}
+	expected := ScopedWorkspaceToken(master, name)
+	if subtle.ConstantTimeCompare([]byte(token), []byte(expected)) != 1 {
+		return "", false
+	}
+	return name, true
 }
 
 // Request is the per-workspace input CreateWorkspace computed.
@@ -106,6 +143,26 @@ type Request struct {
 	ProjectID      string
 	LocalDirectory string
 }
+
+// dnsNameRe matches the sanitized (DNS-1123) workspace names the controller
+// generates; scoped tokens are only minted for such names.
+var dnsNameRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9\-.]*[a-z0-9])?$`)
+
+// SanitizeWorkspaceName mirrors k8s.SanitizeName for the API layer: it maps
+// a workspace ID to the pod name a scoped token was minted for, so tokens
+// can be validated without importing the k8s client package.
+func SanitizeWorkspaceName(id string) string {
+	s := strings.ToLower(id)
+	s = nonDNSRe.ReplaceAllString(s, "-")
+	s = strings.Trim(s, "-")
+	s = strings.ReplaceAll(s, "..", ".")
+	for strings.Contains(s, "--") {
+		s = strings.ReplaceAll(s, "--", "-")
+	}
+	return s
+}
+
+var nonDNSRe = regexp.MustCompile(`[^a-z0-9\-.]`)
 
 // shQuote POSIX-single-quotes a string so it can be embedded safely in a sh
 // script: every user-controlled value (git URL, branch, project ID, workspace
