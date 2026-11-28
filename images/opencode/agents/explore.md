@@ -1,7 +1,7 @@
 ---
 description: Explore a given problem without making any changes.
 mode: all
-model: opencode-go/qwen3.8-flash
+model: commandcode/glm-5.3-flash
 permissions:
   - action: edit
     resource: "*"
