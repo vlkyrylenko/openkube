@@ -16,4 +16,6 @@ spec:
         {{- toYaml .Values.limitRange.default | nindent 8 }}
       defaultRequest:
         {{- toYaml .Values.limitRange.defaultRequest | nindent 8 }}
+      max:
+        {{- toYaml .Values.limitRange.max | nindent 8 }}
 {{- end }}

@@ -34,6 +34,10 @@ fails fast instead of booting without credentials.
 
 - **RBAC** (`rbac.yaml`) — a Role in the workspace namespace for
   pods/services/configmaps/httproutes only, and a ClusterRole limited to
+  namespace get/create (for EnsureNamespace)
+- **Controller API HTTPRoute** (`httproute.yaml`) — optional (off by
+  default) Gateway API route to expose the controller API to desktop
+  clients; workspace routes are created by the controller itself
   `namespaces get,create` (needed by `EnsureNamespace`). The controller never
   reads Secrets, so no secret rule exists anywhere.
 - **NetworkPolicy** (`networkpolicy.yaml`) — default-deny ingress+egress for
@@ -43,7 +47,8 @@ fails fast instead of booting without credentials.
   the controller API. Override `networkPolicy.allowedEgress.exceptions` with
   your cluster's service CIDR.
 - **LimitRange** (`limitrange.yaml`) — injects requests 250m/512Mi, limits
-  2000m/4Gi and 5Gi ephemeral-storage into every container.
+  1 CPU/2Gi and 5Gi ephemeral-storage into every container, with a
+  4 CPU/8Gi per-container max.
 - **ResourceQuota** (`resourcequota.yaml`) — caps pods, CPU/memory totals and
   storage.
 - **Namespace** (`namespace.yaml`) — workspace namespace with

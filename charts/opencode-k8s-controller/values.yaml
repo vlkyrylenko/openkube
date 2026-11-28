@@ -59,6 +59,19 @@ service:
   type: ClusterIP
   port: 3000
 
+# HTTPRoute exposing the controller API through the Gateway API Gateway.
+# Disabled by default: exposure is deployment-specific (Gateway vs Ingress,
+# hostname, TLS). Desktop/IDE clients outside the cluster need this (or an
+# Ingress) to reach the API; workspace pods talk in-cluster and do not.
+httpRoute:
+  enabled: false
+  parentRefs:
+    - name: gateway
+      namespace: gateway-system
+      sectionName: https
+  hostnames:
+    - opencode-controller.example.com
+
 # Requests/limits for the controller container itself.
 resources:
   requests:
@@ -191,15 +204,22 @@ limitRange:
   enabled: true
   # Workspace pods are created WITHOUT resources by the controller
   # (documented behaviour: sizing is namespace policy). These defaults are
-  # injected at admission for every container in the namespace.
+  # injected at admission for every container in the namespace. Note the
+  # k8s LimitRange schema has no per-container distinction: app, sidecar,
+  # and init containers all get the same defaults (requests 250m/512Mi →
+  # a 3-container workspace pod schedules at ~750m/1.5Gi).
   default:
-    cpu: 2000m
-    memory: 4Gi
+    cpu: "1"
+    memory: 2Gi
     ephemeral-storage: 5Gi
   defaultRequest:
     cpu: 250m
     memory: 512Mi
     ephemeral-storage: 1Gi
+  # Hard ceiling per container; the ResourceQuota bounds the namespace total.
+  max:
+    cpu: "4"
+    memory: 8Gi
 
 resourceQuota:
   enabled: true
