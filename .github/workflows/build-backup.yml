@@ -19,7 +19,7 @@ env:
 
 jobs:
   build:
-    runs-on: gha-runners-openkube
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
