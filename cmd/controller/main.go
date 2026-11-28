@@ -46,29 +46,45 @@ func main() {
 	if err != nil || gitDepth < 0 {
 		gitDepth = 1
 	}
+	allowedRegistries := getEnvList("WORKSPACE_ALLOWED_IMAGE_REGISTRIES")
+	maxWorkspaces, _ := strconv.Atoi(getEnv("MAX_WORKSPACES", "0"))
+	runAsNonRoot := getEnv("WORKSPACE_POD_RUN_AS_NON_ROOT", "true") != "false"
+	workspaceTokenMode := getEnv("OPENKUBE_WORKSPACE_TOKEN_MODE", "master")
+	if workspaceTokenMode != "master" && workspaceTokenMode != "scoped" {
+		slog.Error("OPENKUBE_WORKSPACE_TOKEN_MODE must be \"master\" or \"scoped\"", "got", workspaceTokenMode)
+		os.Exit(1)
+	}
+	if workspaceTokenMode == "scoped" && serverPassword == "" {
+		slog.Error("OPENKUBE_WORKSPACE_TOKEN_MODE=scoped requires WORKSPACE_SERVER_PASSWORD as the derivation key")
+		os.Exit(1)
+	}
 
 	cfg := k8s.Config{
-		Namespace:          namespace,
-		WorkspaceHost:      workspaceHost,
-		TTLMinutes:         ttlMinutes,
-		Image:              defaultImage,
-		GatewayName:        gatewayName,
-		GatewayNamespace:   gatewayNamespace,
-		GatewaySection:     gatewaySection,
-		S3Bucket:           s3Bucket,
-		S3Region:           s3Region,
-		S3SecretName:       s3SecretName,
-		S3BackupInterval:   s3BackupInterval,
-		BackupImage:        backupImage,
-		ImagePullSecrets:   imagePullSecrets,
-		ProviderSecretName: providerSecretName,
-		ControllerAPIURL:   controllerAPIURL,
-		APIToken:           apiToken,
-		APITokenSecretName: apiTokenSecretName,
-		SetupImage:         setupImage,
-		PrimaryProvider:    primaryProvider,
-		GitDepth:           gitDepth,
-		ServerPassword:     serverPassword,
+		Namespace:              namespace,
+		WorkspaceHost:          workspaceHost,
+		TTLMinutes:             ttlMinutes,
+		Image:                  defaultImage,
+		GatewayName:            gatewayName,
+		GatewayNamespace:       gatewayNamespace,
+		GatewaySection:         gatewaySection,
+		S3Bucket:               s3Bucket,
+		S3Region:               s3Region,
+		S3SecretName:           s3SecretName,
+		S3BackupInterval:       s3BackupInterval,
+		BackupImage:            backupImage,
+		ImagePullSecrets:       imagePullSecrets,
+		ProviderSecretName:     providerSecretName,
+		ControllerAPIURL:       controllerAPIURL,
+		APIToken:               apiToken,
+		APITokenSecretName:     apiTokenSecretName,
+		SetupImage:             setupImage,
+		PrimaryProvider:        primaryProvider,
+		GitDepth:               gitDepth,
+		ServerPassword:         serverPassword,
+		AllowedImageRegistries: allowedRegistries,
+		MaxWorkspaces:          maxWorkspaces,
+		RunAsNonRoot:           &runAsNonRoot,
+		WorkspaceTokenMode:     workspaceTokenMode,
 	}
 
 	restCfg, err := config.GetConfig()

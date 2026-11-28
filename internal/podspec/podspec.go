@@ -17,8 +17,10 @@ package podspec
 import (
 	"crypto/hmac"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"text/template"
@@ -64,6 +66,12 @@ type Settings struct {
 	ConfigConfigMap string
 
 	ImagePullSecrets []string
+
+	// RunAsNonRoot enforces runAsNonRoot on workspace pods. The pointer
+	// defaults the secure way: nil means true, so only an explicit false
+	// (controller env WORKSPACE_POD_RUN_AS_NON_ROOT=false) relaxes it —
+	// needed only for legacy root-run workspace images.
+	RunAsNonRoot *bool
 }
 
 // RestoreEnabled reports whether S3 restore/backup is fully configured.
@@ -71,6 +79,8 @@ func (s Settings) RestoreEnabled() bool {
 	return s.S3Bucket != "" && s.S3SecretName != ""
 }
 
+// WorkspaceServerPassword is the OpenCode server password for one workspace,
+// derived from the master secret. Public so pairing code and tests agree.
 func WorkspaceServerPassword(master, workspaceName string) string {
 	if master == "" {
 		return ""
@@ -78,6 +88,39 @@ func WorkspaceServerPassword(master, workspaceName string) string {
 	mac := hmac.New(sha256.New, []byte(master))
 	mac.Write([]byte("opencode/workspace/" + workspaceName))
 	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// ScopedWorkspaceToken is the per-workspace controller API token handed to
+// workspace pods when OPENKUBE_WORKSPACE_TOKEN_MODE=scoped. Unlike the
+// master API token, it only authorizes managing its own workspace, so a
+// compromised pod (e.g. via prompt injection in a cloned repo) cannot
+// create workspaces, delete other workspaces, or touch projects.
+func ScopedWorkspaceToken(master, workspaceName string) string {
+	if master == "" {
+		return ""
+	}
+	mac := hmac.New(sha256.New, []byte(master))
+	mac.Write([]byte("opencode/scoped-token/" + workspaceName))
+	return "wst_" + workspaceName + "_" + hex.EncodeToString(mac.Sum(nil))
+}
+
+// VerifyScopedWorkspaceToken checks a bearer token against the per-workspace
+// scoped token space and returns the workspace it belongs to. ok=false for
+// any master-format or malformed token.
+func VerifyScopedWorkspaceToken(master, token string) (workspace string, ok bool) {
+	if master == "" || !strings.HasPrefix(token, "wst_") {
+		return "", false
+	}
+	rest := strings.TrimPrefix(token, "wst_")
+	name, sig, ok := strings.Cut(rest, "_")
+	if !ok || name == "" || sig == "" || !dnsNameRe.MatchString(name) {
+		return "", false
+	}
+	expected := ScopedWorkspaceToken(master, name)
+	if subtle.ConstantTimeCompare([]byte(token), []byte(expected)) != 1 {
+		return "", false
+	}
+	return name, true
 }
 
 // Request is the per-workspace input CreateWorkspace computed.
@@ -101,6 +144,35 @@ type Request struct {
 	LocalDirectory string
 }
 
+// dnsNameRe matches the sanitized (DNS-1123) workspace names the controller
+// generates; scoped tokens are only minted for such names.
+var dnsNameRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9\-.]*[a-z0-9])?$`)
+
+// SanitizeWorkspaceName mirrors k8s.SanitizeName for the API layer: it maps
+// a workspace ID to the pod name a scoped token was minted for, so tokens
+// can be validated without importing the k8s client package.
+func SanitizeWorkspaceName(id string) string {
+	s := strings.ToLower(id)
+	s = nonDNSRe.ReplaceAllString(s, "-")
+	s = strings.Trim(s, "-")
+	s = strings.ReplaceAll(s, "..", ".")
+	for strings.Contains(s, "--") {
+		s = strings.ReplaceAll(s, "--", "-")
+	}
+	return s
+}
+
+var nonDNSRe = regexp.MustCompile(`[^a-z0-9\-.]`)
+
+// shQuote POSIX-single-quotes a string so it can be embedded safely in a sh
+// script: every user-controlled value (git URL, branch, project ID, workspace
+// name) passed into the preflight template must go through this. Raw
+// interpolation is shell injection — the preflight script runs with the
+// workspace image's capabilities.
+func shQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
 // preflightData feeds the workspace-preflight shell template. The steps that
 // actually spend time (S3 restore, git clone) are independent — they write to
 // different volumes — so they run as parallel background jobs and are waited
@@ -110,8 +182,7 @@ type preflightData struct {
 	Clone      bool
 	CloneCmd   string // fully quoted git clone command, built in Go
 	Restore    bool
-	Bucket     string
-	Name       string // sanitized workspace name (= S3 key suffix)
+	RestoreSrc string // shell-quoted s3://bucket/workspaces/<name> source
 	Excludes   string // shell-quoted render of backup.ExcludePatterns
 	MarkerCmd  string
 	Seed       bool
@@ -127,7 +198,7 @@ command -v git >/dev/null 2>&1 || { echo "preflight image lacks git; set WORKSPA
 ( cd /workspace && {{.CloneCmd}} ) & pid_clone=$!
 {{- end}}
 {{- if .Restore}}
-( if [ -f /data/opencode/opencode.db ]; then echo "Session database already exists, skipping restore"; else echo "Restoring session data from S3..."; aws s3 sync s3://{{.Bucket}}/workspaces/{{.Name}} /data{{.Excludes}} || echo "No data in S3 yet, continuing..."; fi ) & pid_restore=$!
+( if [ -f /data/opencode/opencode.db ]; then echo "Session database already exists, skipping restore"; else echo "Restoring session data from S3..."; aws s3 sync {{.RestoreSrc}} /data{{.Excludes}} || echo "No data in S3 yet, continuing..."; fi ) & pid_restore=$!
 {{- end}}
 {{- if .Restore}}
 wait "$pid_restore"
@@ -206,8 +277,7 @@ func preflightContainer(s Settings, r Request) corev1.Container {
 
 	data := preflightData{
 		Restore:    s.RestoreEnabled(),
-		Bucket:     s.S3Bucket,
-		Name:       r.Name,
+		RestoreSrc: shQuote("s3://" + s.S3Bucket + "/workspaces/" + r.Name),
 		Excludes:   preflightExcludes(),
 		Clone:      r.GitURL != "",
 		Seed:       s.ControllerAPIURL != "",
@@ -227,16 +297,16 @@ func preflightContainer(s Settings, r Request) corev1.Container {
 			depthFlag = fmt.Sprintf(" --depth %d", s.GitDepth)
 		}
 		if r.GitBranch != "" {
-			data.CloneCmd = fmt.Sprintf("git clone --branch \"%s\" --single-branch%s \"%s\" .", r.GitBranch, depthFlag, cloneURL)
+			data.CloneCmd = fmt.Sprintf("git clone --branch %s --single-branch%s %s .", shQuote(r.GitBranch), depthFlag, shQuote(cloneURL))
 		} else {
-			data.CloneCmd = fmt.Sprintf("git clone%s \"%s\" .", depthFlag, cloneURL)
+			data.CloneCmd = fmt.Sprintf("git clone%s %s .", depthFlag, shQuote(cloneURL))
 		}
 	}
 
-	data.MarkerCmd = fmt.Sprintf("mkdir -p /workspace/.git && echo '%s' > /workspace/.git/opencode", r.ProjectID)
+	data.MarkerCmd = fmt.Sprintf("mkdir -p /workspace/.git && echo %s > /workspace/.git/opencode", shQuote(r.ProjectID))
 	if r.LocalDirectory != "" {
-		data.MarkerCmd += fmt.Sprintf(" && mkdir -p \"$(dirname '%s')\" && ln -sfn /workspace '%s'",
-			r.LocalDirectory, r.LocalDirectory)
+		data.MarkerCmd += fmt.Sprintf(" && mkdir -p \"$(dirname %s)\" && ln -sfn /workspace %s",
+			shQuote(r.LocalDirectory), shQuote(r.LocalDirectory))
 	}
 
 	env := append([]corev1.EnvVar{{Name: "GIT_TERMINAL_PROMPT", Value: "0"}}, s3EnvVars(s)...)
@@ -255,12 +325,13 @@ func preflightContainer(s Settings, r Request) corev1.Container {
 	}
 
 	return corev1.Container{
-		Name:         "workspace-preflight",
-		Image:        setupImage,
-		Command:      []string{"sh", "-c"},
-		Args:         []string{render(preflightTemplate, data)},
-		Env:          env,
-		VolumeMounts: mounts,
+		Name:            "workspace-preflight",
+		Image:           setupImage,
+		Command:         []string{"sh", "-c"},
+		Args:            []string{render(preflightTemplate, data)},
+		Env:             env,
+		SecurityContext: containerSecurityContext(),
+		VolumeMounts:    mounts,
 	}
 }
 
@@ -301,6 +372,7 @@ func appContainer(r Request) corev1.Container {
 			PeriodSeconds:    2,
 			FailureThreshold: 3,
 		},
+		SecurityContext: containerSecurityContext(),
 		VolumeMounts: []corev1.VolumeMount{
 			{Name: "workspace", MountPath: "/workspace"},
 			{Name: "data", MountPath: "/data"},
@@ -325,6 +397,7 @@ func backupSidecar(s Settings, podName string) corev1.Container {
 		ImagePullPolicy: corev1.PullAlways,
 		Command:         []string{backup.BinaryPath},
 		Args:            []string{"sync"},
+		SecurityContext: containerSecurityContext(),
 		Env: append(s3EnvVars(s),
 			corev1.EnvVar{Name: backup.EnvBucket, Value: s.S3Bucket},
 			corev1.EnvVar{Name: backup.EnvPrefix, Value: "workspaces/" + podName},
@@ -370,6 +443,26 @@ func volumes(s Settings) []corev1.Volume {
 	return vols
 }
 
+// podSecurityContext is the baseline every workspace pod runs with: no
+// service account token (workspace pods never talk to the Kubernetes API),
+// RuntimeDefault seccomp, and non-root unless explicitly disabled.
+func podSecurityContext(runAsNonRoot bool) *corev1.PodSecurityContext {
+	return &corev1.PodSecurityContext{
+		RunAsNonRoot:   ptr.To(runAsNonRoot),
+		SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+	}
+}
+
+// containerSecurityContext hardens each container: no privilege
+// escalation, all capabilities dropped. These never break a normal
+// non-root image; they close the easy container-escape paths.
+func containerSecurityContext() *corev1.SecurityContext {
+	return &corev1.SecurityContext{
+		AllowPrivilegeEscalation: ptr.To(false),
+		Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+	}
+}
+
 // Build assembles the full workspace pod: one merged preflight init
 // container, the opencode server, and the backup sidecar when S3 is on.
 func Build(s Settings, r Request) *corev1.Pod {
@@ -383,6 +476,8 @@ func Build(s Settings, r Request) *corev1.Pod {
 		pullSecrets = append(pullSecrets, corev1.LocalObjectReference{Name: sec})
 	}
 
+	runAsNonRoot := s.RunAsNonRoot == nil || *s.RunAsNonRoot
+
 	return &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:        r.Name,
@@ -391,7 +486,9 @@ func Build(s Settings, r Request) *corev1.Pod {
 			Annotations: r.Annotations,
 		},
 		Spec: corev1.PodSpec{
-			RestartPolicy: corev1.RestartPolicyAlways,
+			RestartPolicy:                corev1.RestartPolicyAlways,
+			AutomountServiceAccountToken: ptr.To(false),
+			SecurityContext:              podSecurityContext(runAsNonRoot),
 			InitContainers: []corev1.Container{
 				preflightContainer(s, r),
 			},

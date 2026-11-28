@@ -1,0 +1,9 @@
+ignore_merge_commits = true
+ignore_fixup_commits = true
+
+[changelog]
+owner = "vlkyrylenko"
+repository = "openkube"
+path = "CHANGELOG.md"
+template = "remote"
+remote = "github.com"

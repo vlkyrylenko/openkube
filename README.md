@@ -4,6 +4,11 @@
 
 OpenCode Kubernetes workspace controller — spin up remote OpenCode workspaces in Kubernetes.
 
+> **Status: alpha.** Experimental, single-tenant by design, intended for
+> evaluation and homelab use. See [SECURITY.md](SECURITY.md) for required
+> deployment hardening and the documented limitations before exposing it to
+> anything you care about.
+
 ## Architecture
 
 The controller creates per-workspace resources in your cluster:
@@ -64,6 +69,10 @@ Environment variables:
 | `WORKSPACE_SERVER_PASSWORD` | *(empty)* | Master secret material from which each workspace's OpenCode server password is derived (per-workspace HMAC, delivered as `OPENCODE_PASSWORD`). Empty leaves each pod's server on its own generated password and disables pairing links. Supply it via a Kubernetes Secret in the deployment |
 | `OPENKUBE_API_TOKEN` | *(empty)* | Static bearer token required on all API requests (except `/health`). Empty = API unauthenticated |
 | `OPENKUBE_API_TOKEN_SECRET_NAME` | *(empty)* | Secret name (key `token`) used to hand workspace pods `OPENKUBE_API_TOKEN` at runtime instead of writing the plain value into pod specs |
+| `WORKSPACE_ALLOWED_IMAGE_REGISTRIES` | *(empty)* | Comma-separated registry prefixes restricting the per-request image override (e.g. `ghcr.io/vlkyrylenko`). Empty allows any image. Restrict it in production: whoever can pick the image runs arbitrary code in the cluster |
+| `MAX_WORKSPACES` | `0` | Cap on concurrently managed workspace pods; additional creates are rejected with `429`. `0` = unlimited |
+| `WORKSPACE_POD_RUN_AS_NON_ROOT` | `true` | Enforce `runAsNonRoot` on workspace pods. Set `false` only for legacy root-run workspace images |
+| `OPENKUBE_WORKSPACE_TOKEN_MODE` | `master` | `master`: workspace pods receive the deployment-wide `OPENKUBE_API_TOKEN` (historical). `scoped`: pods receive a per-workspace HMAC token that may only read/pair/delete **their own workspace** — a compromised pod cannot create workspaces or touch projects. Requires `WORKSPACE_SERVER_PASSWORD` as the derivation key |
 | `S3_BUCKET` | *(empty)* | Session-data backup bucket; with `S3_SECRET_NAME` set, enables preflight restore + backup sidecar |
 | `S3_REGION` | `ca-central-1` | AWS region for the bucket |
 | `S3_SECRET_NAME` | *(empty)* | Secret (keys `access_key_id`, `secret_access_key`) injected as AWS creds for restore/backup |
@@ -74,7 +83,15 @@ Environment variables:
 
 When `OPENKUBE_API_TOKEN` is set, the API accepts only requests with
 `Authorization: Bearer <token>` (constant-time checked); `/health` remains
-open for cluster probes. Recommended wiring:
+open for cluster probes.
+
+**Scoped workspace tokens** (`OPENKUBE_WORKSPACE_TOKEN_MODE=scoped`) are the
+recommended production setup: workspace pods then hold a token that may only
+read, pair, and delete **their own workspace**, so a compromised pod (for
+example via prompt injection in a cloned repository) cannot create new
+workspaces, delete other workspaces, or manage projects. The master token
+keeps full access for desktop clients. See [docs/threat-model.md](docs/threat-model.md)
+for the full trust-boundary analysis. Recommended wiring:
 
 1. Create a secret in the controller namespace:
    `kubectl -n opencode create secret generic openkube-api-token --from-literal=token="$(openssl rand -hex 32)"`

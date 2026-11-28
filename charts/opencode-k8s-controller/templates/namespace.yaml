@@ -1,0 +1,11 @@
+{{- if .Values.workspaceNamespace.create }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ include "openkube-controller.workspaceNamespace" . }}
+  labels:
+    {{- include "openkube-controller.labels" . | nindent 4 }}
+    pod-security.kubernetes.io/enforce: {{ .Values.workspaceNamespace.podSecurity.enforce | quote }}
+    pod-security.kubernetes.io/audit: {{ .Values.workspaceNamespace.podSecurity.audit | quote }}
+    pod-security.kubernetes.io/warn: {{ .Values.workspaceNamespace.podSecurity.warn | quote }}
+{{- end }}

@@ -1,0 +1,78 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $ws := include "openkube-controller.workspaceNamespace" . }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "openkube-controller.fullname" . }}-workspaces
+  namespace: {{ $ws }}
+  labels:
+    {{- include "openkube-controller.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- toYaml .Values.networkPolicy.podSelector | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # (a) Gateway data plane -> workspace OpenCode server.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.networkPolicy.ingress.gatewayNamespace | quote }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.networkPolicy.ingress.workspacePort }}
+    {{- if .Values.networkPolicy.ingress.allowControllerNamespace }}
+    # Controller -> workspace Service (POST /api/pair). Without this rule
+    # pairing links fail once default-deny is in place.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace | quote }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.networkPolicy.ingress.workspacePort }}
+    {{- end }}
+  egress:
+    # (b1) DNS via the cluster DNS provider only.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.networkPolicy.allowedEgress.dns.namespace | quote }}
+          podSelector:
+            matchLabels:
+              {{- toYaml .Values.networkPolicy.allowedEgress.dns.podLabels | nindent 14 }}
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # (b2) HTTPS to the public internet, excluding cluster/internal ranges.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              {{- toYaml .Values.networkPolicy.allowedEgress.exceptions | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.networkPolicy.allowedEgress.httpsPort }}
+    # (c) Workspace pods -> controller API (same namespace, TCP 3000).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $ws | quote }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.networkPolicy.allowedEgress.controllerPort }}
+    {{- if ne .Release.Namespace $ws }}
+    # ...and to the controller namespace when the controller lives elsewhere.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace | quote }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.networkPolicy.allowedEgress.controllerPort }}
+    {{- end }}
+{{- end }}
