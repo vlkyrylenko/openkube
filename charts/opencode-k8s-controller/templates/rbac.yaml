@@ -1,0 +1,83 @@
+{{/*
+Least-privilege RBAC derived from cmd/controller/main.go and
+internal/k8s/manager.go. Every verb below is exercised by the controller:
+
+  namespaces        get, create            EnsureNamespace
+  pods              get, list, create,     CreateWorkspace / GetWorkspace /
+                    update, delete         ListWorkspaces / bumpExpiry /
+                                           DeleteWorkspace / CleanupExpired
+  services          create, delete         CreateWorkspace / DeleteWorkspace
+  configmaps        get, list, create,     EnsurePluginConfigMap /
+                    update, delete         EnsureWorkspaceConfigMap / projects
+  httproutes        create, get, delete    CreateWorkspace / DeleteWorkspace
+
+get/list/watch on services and configmaps are kept for namespace-wide read
+parity with the controller's informer-style client; the controller never
+reads Secrets, so no secret rule exists anywhere.
+*/}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "openkube-controller.fullname" . }}
+  namespace: {{ include "openkube-controller.workspaceNamespace" . }}
+  labels:
+    {{- include "openkube-controller.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch", "create", "update", "delete"]
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["get", "list", "watch", "create", "delete"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list", "watch", "create", "update", "delete"]
+  - apiGroups: ["gateway.networking.k8s.io"]
+    resources: ["httproutes"]
+    verbs: ["get", "list", "create", "update", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "openkube-controller.fullname" . }}
+  namespace: {{ include "openkube-controller.workspaceNamespace" . }}
+  labels:
+    {{- include "openkube-controller.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "openkube-controller.fullname" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "openkube-controller.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+---
+{{/*
+The only cluster-scoped access: EnsureNamespace does a Get and, on
+NotFound, a Create. No update, no delete, no wildcard.
+*/}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "openkube-controller.fullname" . }}-namespaces
+  labels:
+    {{- include "openkube-controller.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get", "create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "openkube-controller.fullname" . }}-namespaces
+  labels:
+    {{- include "openkube-controller.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "openkube-controller.fullname" . }}-namespaces
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "openkube-controller.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
