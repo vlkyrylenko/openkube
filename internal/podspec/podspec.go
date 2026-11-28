@@ -322,7 +322,7 @@ func backupSidecar(s Settings, podName string) corev1.Container {
 	return corev1.Container{
 		Name:            "backup-to-s3",
 		Image:           image,
-		ImagePullPolicy: corev1.PullIfNotPresent,
+		ImagePullPolicy: corev1.PullAlways,
 		Command:         []string{backup.BinaryPath},
 		Args:            []string{"sync"},
 		Env: append(s3EnvVars(s),
