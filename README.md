@@ -65,7 +65,7 @@ Environment variables:
 | `GATEWAY_SECTION` | `https` | Gateway listener section |
 | `WORKSPACE_SETUP_IMAGE` | *(workspace image)* | Image for the `workspace-preflight` init container. Must provide `sh`, plus `git` (when cloning) and the `aws` CLI (when S3 restore is configured). The bundled toolbox image ships both |
 | `WORKSPACE_GIT_DEPTH` | `1` | `git clone --depth` for new workspaces; `0` = full history (slower clone, but `git log`/`blame` work) |
-| `CONTROLLER_API_URL` | *(empty)* | In-cluster API URL, e.g. `http://opencode-k8s-controller.example.svc:3000`. When set, every workspace pod is seeded with the built-in OpenCode plugin and given this URL as `OPENKUBE_HOST` |
+| `CONTROLLER_API_URL` | *(empty)* | In-cluster API URL, e.g. `http://openkube-controller.<controller-namespace>.svc:3000`. When set, every workspace pod is seeded with the built-in OpenCode plugin and given this URL as `OPENKUBE_HOST` |
 | `WORKSPACE_SERVER_PASSWORD` | *(empty)* | Master secret material from which each workspace's OpenCode server password is derived (per-workspace HMAC, delivered as `OPENCODE_PASSWORD`). Empty leaves each pod's server on its own generated password and disables pairing links. Supply it via a Kubernetes Secret in the deployment |
 | `OPENKUBE_API_TOKEN` | *(empty)* | Static bearer token required on all API requests (except `/health`). Empty = API unauthenticated |
 | `OPENKUBE_API_TOKEN_SECRET_NAME` | *(empty)* | Secret name (key `token`) used to hand workspace pods `OPENKUBE_API_TOKEN` at runtime instead of writing the plain value into pod specs |

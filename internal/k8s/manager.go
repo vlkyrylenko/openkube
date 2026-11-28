@@ -120,7 +120,7 @@ type Config struct {
 	WorkspaceTokenMode string
 
 	// ControllerAPIURL is the in-cluster URL of this controller's API
-	// (e.g. http://opencode-k8s-controller.example.svc:3000). When set,
+	// (e.g. http://openkube-controller.<controller-namespace>.svc:3000). When set,
 	// every workspace pod is seeded with the embedded openkube OpenCode
 	// plugin (from packages/plugin, via a ConfigMap) and receives this URL
 	// as OPENKUBE_HOST — so project tools and slash commands are available
