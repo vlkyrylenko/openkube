@@ -51,7 +51,9 @@ const (
 var (
 	ErrInvalidInput   = stderrors.New("invalid request")
 	ErrWorkspaceLimit = stderrors.New("workspace limit reached")
-) // Project-related sentinel errors for API-level mapping.
+)
+
+// Project-related sentinel errors for API-level mapping.
 var (
 	ErrProjectExists   = stderrors.New("project already exists")
 	ErrProjectNotFound = stderrors.New("project not found")
