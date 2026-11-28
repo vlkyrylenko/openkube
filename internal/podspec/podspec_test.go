@@ -125,6 +125,55 @@ func TestBuildPreflightSetupImageAndDepthOverrides(t *testing.T) {
 	}
 }
 
+func TestBuildConfigSeed(t *testing.T) {
+	s := Settings{
+		Namespace:       "opencode-workspaces",
+		ConfigConfigMap: "openkube-config",
+	}
+	r := baseRequest()
+
+	pod := Build(s, r)
+	ic := pod.Spec.InitContainers[0]
+	script := ic.Args[0]
+
+	if !strings.Contains(script, "if [ -f /seed-config/opencode.jsonc ] && [ ! -f /data/opencode/opencode.jsonc ]; then") {
+		t.Fatalf("config seed step missing or not copy-once:\n%s", script)
+	}
+
+	var volFound bool
+	for _, v := range pod.Spec.Volumes {
+		if v.Name == "openkube-config" && v.ConfigMap != nil && v.ConfigMap.Name == "openkube-config" {
+			if v.ConfigMap.Optional == nil || !*v.ConfigMap.Optional {
+				t.Fatal("config ConfigMap volume must be optional so a missing ConfigMap cannot block pod startup")
+			}
+			volFound = true
+		}
+	}
+	if !volFound {
+		t.Fatal("openkube-config volume missing")
+	}
+	var mountFound bool
+	for _, m := range ic.VolumeMounts {
+		if m.Name == "openkube-config" && m.MountPath == "/seed-config" && m.ReadOnly {
+			mountFound = true
+		}
+	}
+	if !mountFound {
+		t.Fatal("openkube-config volume mount missing")
+	}
+
+	// Unset ConfigConfigMap: neither mount nor seed step may appear.
+	pod = Build(Settings{Namespace: "opencode-workspaces"}, r)
+	if strings.Contains(pod.Spec.InitContainers[0].Args[0], "opencode.jsonc") {
+		t.Fatalf("config seed leaked with ConfigConfigMap empty:\n%s", pod.Spec.InitContainers[0].Args[0])
+	}
+	for _, v := range pod.Spec.Volumes {
+		if v.Name == "openkube-config" {
+			t.Fatal("openkube-config volume leaked with ConfigConfigMap empty")
+		}
+	}
+}
+
 func TestBuildBackupSidecar(t *testing.T) {
 	s := Settings{
 		Namespace:        "opencode-workspaces",

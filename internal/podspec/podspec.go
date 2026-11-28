@@ -27,6 +27,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/utils/ptr"
 )
 
 // Settings is the static, deployment-wide input. Zero values mean
@@ -55,6 +56,12 @@ type Settings struct {
 	// PluginConfigMap is the ConfigMap holding those files (owned by the
 	// controller's EnsurePluginConfigMap).
 	PluginConfigMap string
+
+	// ConfigConfigMap, when set, is a chart-managed ConfigMap whose
+	// opencode.jsonc is seeded into the workspace config dir on first boot.
+	// The file is user territory afterwards: the seed never overwrites an
+	// existing one. "" disables the mount entirely.
+	ConfigConfigMap string
 
 	ImagePullSecrets []string
 }
@@ -100,14 +107,15 @@ type Request struct {
 // on before the millisecond-scale marker/seed steps. Everything runs in one
 // container so workspace start pays a single spawn and zero extra pulls.
 type preflightData struct {
-	Clone     bool
-	CloneCmd  string // fully quoted git clone command, built in Go
-	Restore   bool
-	Bucket    string
-	Name      string // sanitized workspace name (= S3 key suffix)
-	Excludes  string // shell-quoted render of backup.ExcludePatterns
-	MarkerCmd string
-	Seed      bool
+	Clone      bool
+	CloneCmd   string // fully quoted git clone command, built in Go
+	Restore    bool
+	Bucket     string
+	Name       string // sanitized workspace name (= S3 key suffix)
+	Excludes   string // shell-quoted render of backup.ExcludePatterns
+	MarkerCmd  string
+	Seed       bool
+	SeedConfig bool
 }
 
 var preflightTemplate = template.Must(template.New("workspace-preflight").Parse(`set -e
@@ -133,6 +141,12 @@ if [ -d /home/opencode/.config/opencode/agents ]; then
   mkdir -p /data/opencode/agents
   cp -f /home/opencode/.config/opencode/agents/*.md /data/opencode/agents/
 fi
+{{- if .SeedConfig}}
+
+if [ -f /seed-config/opencode.jsonc ] && [ ! -f /data/opencode/opencode.jsonc ]; then
+  cp -f /seed-config/opencode.jsonc /data/opencode/opencode.jsonc
+fi
+{{- end}}
 {{- if .Seed}}
 
 mkdir -p /data/opencode/plugins
@@ -191,12 +205,13 @@ func preflightContainer(s Settings, r Request) corev1.Container {
 	}
 
 	data := preflightData{
-		Restore:  s.RestoreEnabled(),
-		Bucket:   s.S3Bucket,
-		Name:     r.Name,
-		Excludes: preflightExcludes(),
-		Clone:    r.GitURL != "",
-		Seed:     s.ControllerAPIURL != "",
+		Restore:    s.RestoreEnabled(),
+		Bucket:     s.S3Bucket,
+		Name:       r.Name,
+		Excludes:   preflightExcludes(),
+		Clone:      r.GitURL != "",
+		Seed:       s.ControllerAPIURL != "",
+		SeedConfig: s.ConfigConfigMap != "",
 	}
 
 	if data.Clone {
@@ -233,6 +248,10 @@ func preflightContainer(s Settings, r Request) corev1.Container {
 	if data.Seed {
 		mounts = append(mounts,
 			corev1.VolumeMount{Name: "openkube-plugin", MountPath: "/seed", ReadOnly: true})
+	}
+	if data.SeedConfig {
+		mounts = append(mounts,
+			corev1.VolumeMount{Name: "openkube-config", MountPath: "/seed-config", ReadOnly: true})
 	}
 
 	return corev1.Container{
@@ -330,6 +349,20 @@ func volumes(s Settings) []corev1.Volume {
 			VolumeSource: corev1.VolumeSource{
 				ConfigMap: &corev1.ConfigMapVolumeSource{
 					LocalObjectReference: corev1.LocalObjectReference{Name: s.PluginConfigMap},
+				},
+			},
+		})
+	}
+	if s.ConfigConfigMap != "" {
+		// Optional: the ConfigMap is chart-managed and may lag its consumer;
+		// a missing file degrades to "no seeded config", never to a pod that
+		// cannot start.
+		vols = append(vols, corev1.Volume{
+			Name: "openkube-config",
+			VolumeSource: corev1.VolumeSource{
+				ConfigMap: &corev1.ConfigMapVolumeSource{
+					LocalObjectReference: corev1.LocalObjectReference{Name: s.ConfigConfigMap},
+					Optional:             ptr.To(true),
 				},
 			},
 		})
