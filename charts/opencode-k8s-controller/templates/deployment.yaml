@@ -1,0 +1,149 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "openkube-controller.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "openkube-controller.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "openkube-controller.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "openkube-controller.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "openkube-controller.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.automountServiceAccountToken }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: controller
+          image: {{ include "openkube-controller.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.config.port }}
+              protocol: TCP
+          env:
+            - name: PORT
+              value: {{ .Values.config.port | quote }}
+            - name: K8S_NAMESPACE
+              value: {{ include "openkube-controller.workspaceNamespace" . | quote }}
+            - name: WORKSPACE_HOST
+              value: {{ .Values.config.workspaceHost | quote }}
+            - name: WORKSPACE_TTL_MINUTES
+              value: {{ .Values.config.ttlMinutes | quote }}
+            - name: DEFAULT_IMAGE
+              value: {{ .Values.config.defaultImage | quote }}
+            - name: GATEWAY_NAME
+              value: {{ .Values.config.gatewayName | quote }}
+            - name: GATEWAY_NAMESPACE
+              value: {{ .Values.config.gatewayNamespace | quote }}
+            - name: GATEWAY_SECTION
+              value: {{ .Values.config.gatewaySection | quote }}
+            - name: S3_REGION
+              value: {{ .Values.config.s3Region | quote }}
+            - name: S3_BACKUP_INTERVAL
+              value: {{ .Values.config.s3BackupInterval | quote }}
+            - name: WORKSPACE_GIT_DEPTH
+              value: {{ .Values.config.gitDepth | quote }}
+            {{- with .Values.config.setupImage }}
+            - name: WORKSPACE_SETUP_IMAGE
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.config.controllerApiUrl }}
+            - name: CONTROLLER_API_URL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.config.primaryProvider }}
+            - name: PRIMARY_PROVIDER
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.config.providerSecretName }}
+            - name: PROVIDER_SECRET_NAME
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.config.apiTokenSecretName }}
+            - name: OPENKUBE_API_TOKEN_SECRET_NAME
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.config.s3Bucket }}
+            - name: S3_BUCKET
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.config.s3SecretName }}
+            - name: S3_SECRET_NAME
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.config.backupImage }}
+            - name: BACKUP_IMAGE
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.config.imagePullSecrets }}
+            - name: IMAGE_PULL_SECRETS
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- with .Values.secrets.serverPassword.name }}
+            - name: WORKSPACE_SERVER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ . | quote }}
+                  key: {{ $.Values.secrets.serverPassword.key | quote }}
+            {{- end }}
+            {{- with .Values.secrets.apiToken.name }}
+            - name: OPENKUBE_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ . | quote }}
+                  key: {{ $.Values.secrets.apiToken.key | quote }}
+            {{- end }}
+          {{- if .Values.probes.liveness.enabled }}
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.probes.liveness.path }}
+              port: http
+            initialDelaySeconds: {{ .Values.probes.liveness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.probes.liveness.periodSeconds }}
+            timeoutSeconds: {{ .Values.probes.liveness.timeoutSeconds }}
+            failureThreshold: {{ .Values.probes.liveness.failureThreshold }}
+          {{- end }}
+          {{- if .Values.probes.readiness.enabled }}
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.probes.readiness.path }}
+              port: http
+            initialDelaySeconds: {{ .Values.probes.readiness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.probes.readiness.periodSeconds }}
+            timeoutSeconds: {{ .Values.probes.readiness.timeoutSeconds }}
+            failureThreshold: {{ .Values.probes.readiness.failureThreshold }}
+          {{- end }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
