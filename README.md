@@ -4,6 +4,11 @@
 
 OpenCode Kubernetes workspace controller — spin up remote OpenCode workspaces in Kubernetes.
 
+> **Status: alpha.** Experimental, single-tenant by design, intended for
+> evaluation and homelab use. See [SECURITY.md](SECURITY.md) for required
+> deployment hardening and the documented limitations before exposing it to
+> anything you care about.
+
 ## Architecture
 
 The controller creates per-workspace resources in your cluster:
@@ -173,7 +178,7 @@ workspace pod. Desktop clients load it from a local checkout:
   "plugins": [
     {
       "package": "/path/to/openkube/packages/plugin",
-      "options": { "host": "https://opencode-controller.yourhomelab.ca" }
+      "options": { "host": "https://opencode-controller.example.com" }
     }
   ]
 }
@@ -269,15 +274,15 @@ curl -X POST "$OPENKUBE_HOST/workspaces" \
    kubectl create namespace opencode-workspaces
    ```
 
-2. Ensure your Gateway API Gateway has a listener for `*.workspaces.yourhomelab.ca` (or adjust `WORKSPACE_HOST` accordingly).
+2. Ensure your Gateway API Gateway has a listener for `*.workspaces.example.com` (or adjust `WORKSPACE_HOST` accordingly).
 
-3. Ensure your wildcard TLS certificate covers `*.workspaces.yourhomelab.ca`.
+3. Ensure your wildcard TLS certificate covers `*.workspaces.example.com`.
 
 ### Helm Values
 
 Key values to customize in `charts/opencode-k8s-controller/values.yaml`:
 
-- `config.workspaceHost` — base domain for workspace URLs (e.g., `workspaces.yourhomelab.ca`)
+- `config.workspaceHost` — base domain for workspace URLs (e.g., `workspaces.example.com`)
 - `config.gatewayName` — name of your Gateway API Gateway
 - `config.gatewayNamespace` — namespace of your Gateway
 - `config.gatewaySection` — listener section name for workspace hostnames
@@ -289,7 +294,7 @@ Key values to customize in `charts/opencode-k8s-controller/values.yaml`:
 Create a wildcard DNS record pointing to your ingress/load balancer:
 
 ```
-*.workspaces.yourhomelab.ca → <ingress IP>
+*.workspaces.example.com → <ingress IP>
 ```
 
 ### Git Clone Secret (Optional)
