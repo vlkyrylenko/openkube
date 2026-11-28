@@ -40,7 +40,7 @@ consumer can never drift silently.
 Idle workspaces are automatically cleaned up after a configurable TTL (default 60 min).
 
 > Tip: pin `DEFAULT_IMAGE` (and your Helm `image.tag`) to a version tag like
-> `ghcr.io/vlkyrylenko/openkube/opencode:2.3.2` rather than `latest`. A `:latest`
+> `ghcr.io/vlkyrylenko/openkube/opencode:2.4.2` rather than `latest`. A `:latest`
 > tag forces `ImagePullPolicy: Always`, adding a registry round trip to every
 > workspace pod start even when the image is already cached on the node.
 
