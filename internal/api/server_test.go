@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/vlkyrylenko/openkube/internal/k8s"
+	"github.com/vlkyrylenko/openkube/internal/podspec"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -108,5 +109,78 @@ func TestCreateWorkspaceValidationStatusCodes(t *testing.T) {
 	big[0] = '{'
 	if rec := post(string(big)); rec.Code != http.StatusBadRequest {
 		t.Fatalf("oversized body: want 400, got %d", rec.Code)
+	}
+}
+
+func TestScopedWorkspaceTokenMiddleware(t *testing.T) {
+	const (
+		master   = "master-secret"
+		password = "server-password"
+	)
+	ok := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
+	srvCfg := k8s.Config{APIToken: master, ServerPassword: password, WorkspaceTokenMode: "scoped"}
+	mw := (&Server{cfg: srvCfg}).authMiddleware(ok)
+
+	req := func(method, path, token string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, nil)
+		if token != "" {
+			r.Header.Set("Authorization", "Bearer "+token)
+		}
+		rec := httptest.NewRecorder()
+		mw.ServeHTTP(rec, r)
+		return rec
+	}
+
+	own := podspec.ScopedWorkspaceToken(password, "ws-a")
+	// Allowed: own workspace read / pair / delete.
+	for _, tc := range []struct{ m, p string }{
+		{http.MethodGet, "/workspaces/ws-a"},
+		{http.MethodGet, "/workspaces/ws-a/pair"},
+		{http.MethodDelete, "/workspaces/ws-a"},
+	} {
+		if rec := req(tc.m, tc.p, own); rec.Code != http.StatusOK {
+			t.Fatalf("scoped %s %s: want 200, got %d", tc.m, tc.p, rec.Code)
+		}
+	}
+	// Forbidden: create, list, other workspaces, projects.
+	for _, tc := range []struct{ m, p string }{
+		{http.MethodPost, "/workspaces"},
+		{http.MethodGet, "/workspaces"},
+		{http.MethodGet, "/workspaces/ws-b"},
+		{http.MethodDelete, "/workspaces/ws-b"},
+		{http.MethodGet, "/projects"},
+		{http.MethodPost, "/projects"},
+	} {
+		if rec := req(tc.m, tc.p, own); rec.Code != http.StatusForbidden {
+			t.Fatalf("scoped %s %s: want 403, got %d", tc.m, tc.p, rec.Code)
+		}
+	}
+	// Garbage tokens stay 401, master token keeps full access.
+	if rec := req(http.MethodGet, "/workspaces/ws-a", "nope"); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("garbage token: want 401, got %d", rec.Code)
+	}
+	if rec := req(http.MethodPost, "/workspaces", master); rec.Code != http.StatusOK {
+		t.Fatalf("master token: want 200, got %d", rec.Code)
+	}
+	// The scoped token must not double as a server password-derived value.
+	if rec := req(http.MethodGet, "/workspaces/ws-a", podspec.WorkspaceServerPassword(password, "ws-a")); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("server password must not verify as an API token: got %d", rec.Code)
+	}
+
+	// Scoped-only mode (no master token): scoped tokens still work, requests
+	// without a bearer are rejected.
+	masterless := (&Server{cfg: k8s.Config{ServerPassword: password, WorkspaceTokenMode: "scoped"}}).authMiddleware(ok)
+	r := httptest.NewRequest(http.MethodGet, "/workspaces/ws-a", nil)
+	rec := httptest.NewRecorder()
+	masterless.ServeHTTP(rec, r)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("masterless no-token: want 401, got %d", rec.Code)
+	}
+	r = httptest.NewRequest(http.MethodGet, "/workspaces/ws-a", nil)
+	r.Header.Set("Authorization", "Bearer "+own)
+	rec = httptest.NewRecorder()
+	masterless.ServeHTTP(rec, r)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("masterless scoped token: want 200, got %d", rec.Code)
 	}
 }

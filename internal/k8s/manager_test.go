@@ -617,3 +617,39 @@ func TestMaxWorkspacesCap(t *testing.T) {
 		t.Fatalf("second create: want ErrWorkspaceLimit, got %v", err)
 	}
 }
+
+func TestScopedTokenInjection(t *testing.T) {
+	ctx := context.Background()
+	const (
+		password = "server-password"
+		master   = "master-secret"
+	)
+	c := fake.NewClientBuilder().WithScheme(testScheme(t)).Build()
+	m := NewManager(c, Config{
+		Namespace:          "opencode-workspaces",
+		WorkspaceHost:      "ws.test",
+		ControllerAPIURL:   "http://controller:3000",
+		ServerPassword:     password,
+		APIToken:           master,
+		WorkspaceTokenMode: "scoped",
+	})
+	if err := m.CreateWorkspace(ctx, &CreateWorkspaceInput{ID: "ws-scope", Name: "S", ProjectID: "p"}); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	pod := &corev1.Pod{}
+	if err := c.Get(ctx, types.NamespacedName{Name: "ws-scope", Namespace: "opencode-workspaces"}, pod); err != nil {
+		t.Fatalf("get pod: %v", err)
+	}
+	var got string
+	for _, ev := range pod.Spec.Containers[0].Env {
+		if ev.Name == "OPENKUBE_API_TOKEN" {
+			got = ev.Value
+		}
+	}
+	if want := podspec.ScopedWorkspaceToken(password, "ws-scope"); got != want {
+		t.Fatalf("scoped token not injected: got %q want %q", got, want)
+	}
+	if got == master || got == podspec.WorkspaceServerPassword(password, "ws-scope") {
+		t.Fatal("workspace pod must receive the scoped token, not the master token or server password")
+	}
+}
