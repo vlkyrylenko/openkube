@@ -53,7 +53,7 @@ fails fast instead of booting without credentials.
 - **NetworkPolicy** (`networkpolicy.yaml`) — default-deny ingress+egress for
   managed workspace pods, then: ingress only from the Gateway namespace (and
   the controller namespace, for pairing) on TCP 4096; egress only DNS, HTTPS
-  443 to the internet minus RFC1918/link-local/cluster CIDRs, and TCP 3000 to
+  443 to the internet minus RFC1918/metadata IP/cluster CIDRs, and TCP 3000 to
   the controller API. Override `networkPolicy.allowedEgress.exceptions` with
   your cluster's service CIDR.
 - **LimitRange** (`limitrange.yaml`) — injects requests 250m/512Mi, limits
