@@ -9,7 +9,7 @@ FROM alpine:3.22
 # podman build does not inject TARGETARCH; default matches the cluster (amd64).
 ARG TARGETARCH=amd64
 # renovate: datasource=github-releases depName=anomalyco/opencode
-ARG OPENCODE_VERSION=2.3.2
+ARG OPENCODE_VERSION=2.4.2
 # renovate: datasource=github-releases depName=cli/cli
 ARG GH_VERSION=2.102.0
 ARG TERRAFORM_VERSION=1.16.5
