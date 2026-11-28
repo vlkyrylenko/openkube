@@ -260,18 +260,101 @@ func TestProviderSecretIsOptional(t *testing.T) {
 		if ctr.Name != "opencode" {
 			continue
 		}
+		found := map[string]bool{}
 		for _, e := range ctr.Env {
-			if e.Name != "OPENCODE_PROVIDER_SECRET" {
-				continue
+			switch e.Name {
+			case "OPENCODE_PROVIDER_SECRET", "OPENCODE_API_KEY", "COMMANDCODE_API_KEY":
+				ref := e.ValueFrom.SecretKeyRef
+				if ref.Optional == nil || !*ref.Optional {
+					t.Fatalf("%s secretKeyRef must be optional so a missing secret cannot block pod startup", e.Name)
+				}
+				if ref.Name != "opencode-secrets" {
+					t.Fatalf("%s must reference the provider secret, got %q", e.Name, ref.Name)
+				}
+				found[e.Name] = true
 			}
-			ref := e.ValueFrom.SecretKeyRef
-			if ref.Optional == nil || !*ref.Optional {
-				t.Fatal("provider secretKeyRef must be optional so a missing secret cannot block pod startup")
+		}
+		for _, name := range []string{"OPENCODE_PROVIDER_SECRET", "OPENCODE_API_KEY", "COMMANDCODE_API_KEY"} {
+			if !found[name] {
+				t.Fatalf("%s env not found", name)
 			}
-			return
+		}
+		return
+	}
+	t.Fatal("opencode container not found")
+}
+
+func TestWorkspaceConfigSeeding(t *testing.T) {
+	ctx := context.Background()
+
+	// PrimaryProvider commandcode: the ConfigMap carries the embedded config
+	// and fresh workspace pods mount it for the preflight seed.
+	c := fake.NewClientBuilder().WithScheme(testScheme(t)).Build()
+	m := NewManager(c, Config{
+		Namespace:       "opencode-workspaces",
+		WorkspaceHost:   "ws.test",
+		PrimaryProvider: "commandcode",
+	})
+	if err := m.EnsureWorkspaceConfigMap(ctx); err != nil {
+		t.Fatalf("ensure workspace config configmap: %v", err)
+	}
+
+	cm := &corev1.ConfigMap{}
+	if err := c.Get(ctx, types.NamespacedName{Name: workspaceConfigMapName, Namespace: "opencode-workspaces"}, cm); err != nil {
+		t.Fatalf("get workspace config configmap: %v", err)
+	}
+	if cm.Data["opencode.jsonc"] == "" {
+		t.Fatal("workspace config configmap missing embedded opencode.jsonc")
+	}
+
+	if err := m.CreateWorkspace(ctx, &CreateWorkspaceInput{ID: "ws-cfg", Name: "Cfg", ProjectID: "p"}); err != nil {
+		t.Fatalf("create workspace: %v", err)
+	}
+	pod := &corev1.Pod{}
+	if err := c.Get(ctx, types.NamespacedName{Name: "ws-cfg", Namespace: "opencode-workspaces"}, pod); err != nil {
+		t.Fatalf("get pod: %v", err)
+	}
+	var volFound, mountFound bool
+	for _, v := range pod.Spec.Volumes {
+		if v.Name == "openkube-config" && v.ConfigMap != nil && v.ConfigMap.Name == workspaceConfigMapName {
+			volFound = true
 		}
 	}
-	t.Fatal("OPENCODE_PROVIDER_SECRET env not found")
+	for _, m2 := range pod.Spec.InitContainers[0].VolumeMounts {
+		if m2.Name == "openkube-config" && m2.MountPath == "/seed-config" {
+			mountFound = true
+		}
+	}
+	if !volFound || !mountFound {
+		t.Fatalf("config volume/mount missing (vol=%v mount=%v)", volFound, mountFound)
+	}
+
+	// Ensure is idempotent and updates in place.
+	if err := m.EnsureWorkspaceConfigMap(ctx); err != nil {
+		t.Fatalf("re-ensure workspace config configmap: %v", err)
+	}
+
+	// Unset PrimaryProvider: no ConfigMap, no pod wiring.
+	c2 := fake.NewClientBuilder().WithScheme(testScheme(t)).Build()
+	m2 := NewManager(c2, Config{Namespace: "opencode-workspaces", WorkspaceHost: "ws.test"})
+	if err := m2.EnsureWorkspaceConfigMap(ctx); err != nil {
+		t.Fatalf("ensure without primary provider: %v", err)
+	}
+	if err := c2.Get(ctx, types.NamespacedName{Name: workspaceConfigMapName, Namespace: "opencode-workspaces"}, &corev1.ConfigMap{}); err == nil {
+		t.Fatal("workspace config configmap must not exist without a primary provider")
+	}
+	if err := m2.CreateWorkspace(ctx, &CreateWorkspaceInput{ID: "ws-plain", Name: "Plain", ProjectID: "p"}); err != nil {
+		t.Fatalf("create workspace: %v", err)
+	}
+	plain := &corev1.Pod{}
+	if err := c2.Get(ctx, types.NamespacedName{Name: "ws-plain", Namespace: "opencode-workspaces"}, plain); err != nil {
+		t.Fatalf("get plain pod: %v", err)
+	}
+	for _, v := range plain.Spec.Volumes {
+		if v.Name == "openkube-config" {
+			t.Fatal("openkube-config volume leaked without a primary provider")
+		}
+	}
 }
 
 func TestWorkspaceAPITokenSeeding(t *testing.T) {

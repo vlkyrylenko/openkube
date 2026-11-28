@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/vlkyrylenko/openkube/internal/podspec"
+	workspaceconfig "github.com/vlkyrylenko/openkube/internal/workspaceconfig"
 	pluginfs "github.com/vlkyrylenko/openkube/packages/plugin"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
@@ -31,12 +32,17 @@ const (
 	labelResourceKind   = "opencode.ai/kind"
 	kindProject         = "project"
 	kindPluginSeed      = "plugin-seed"
+	kindConfigSeed      = "config-seed"
 	annotationExpiresAt = "opencode.ai/expires-at"
 	annotationCreatedAt = "opencode.ai/created-at"
 	managerValue        = "opencode-k8s-controller"
 
 	// ConfigMap holding the OpenCode plugin files embedded in this binary.
 	pluginConfigMapName = "openkube-plugin"
+
+	// ConfigMap holding the OpenCode config seeded into fresh workspace
+	// config dirs (primary provider "commandcode" only).
+	workspaceConfigMapName = "openkube-config"
 )
 
 var nonDNS = regexp.MustCompile(`[^a-z0-9\-.]`)
@@ -66,6 +72,11 @@ type Config struct {
 	BackupImage        string
 	ImagePullSecrets   []string
 	ProviderSecretName string
+
+	// PrimaryProvider selects the config seeded into fresh workspace config
+	// dirs. Only "commandcode" is supported today; any other value (or "")
+	// leaves workspaces with no seeded config file.
+	PrimaryProvider string
 
 	// SetupImage overrides the image used by the merged workspace-preflight
 	// init container. It must provide a POSIX sh plus git (when cloning)
@@ -180,8 +191,56 @@ func (m *Manager) EnsurePluginConfigMap(ctx context.Context) error {
 	return m.client.Update(ctx, existing)
 }
 
+// EnsureWorkspaceConfigMap keeps the openkube-config ConfigMap in sync with
+// the embedded workspace config, so fresh workspace pods always seed the
+// provider wiring that matches the controller. No-op when no primary
+// provider is configured.
+func (m *Manager) EnsureWorkspaceConfigMap(ctx context.Context) error {
+	if m.cfg.PrimaryProvider != "commandcode" {
+		return nil
+	}
+
+	if !json.Valid([]byte(workspaceconfig.CommandCode)) {
+		return fmt.Errorf("embedded workspace config is not valid JSON")
+	}
+
+	labels := map[string]string{
+		labelManagedBy:    managerValue,
+		labelResourceKind: kindConfigSeed,
+	}
+
+	existing := &corev1.ConfigMap{}
+	err := m.client.Get(ctx, types.NamespacedName{Name: workspaceConfigMapName, Namespace: m.cfg.Namespace}, existing)
+	if errors.IsNotFound(err) {
+		cm := &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      workspaceConfigMapName,
+				Namespace: m.cfg.Namespace,
+				Labels:    labels,
+			},
+			Data: map[string]string{"opencode.jsonc": workspaceconfig.CommandCode},
+		}
+		return m.client.Create(ctx, cm)
+	}
+	if err != nil {
+		return fmt.Errorf("get workspace config configmap: %w", err)
+	}
+	existing.Data = map[string]string{"opencode.jsonc": workspaceconfig.CommandCode}
+	if existing.Labels == nil {
+		existing.Labels = map[string]string{}
+	}
+	for k, v := range labels {
+		existing.Labels[k] = v
+	}
+	return m.client.Update(ctx, existing)
+}
+
 // podSettings maps the controller Config onto the pure pod-spec builder.
 func (m *Manager) podSettings() podspec.Settings {
+	configMap := ""
+	if m.cfg.PrimaryProvider == "commandcode" {
+		configMap = workspaceConfigMapName
+	}
 	s := podspec.Settings{
 		Namespace:        m.cfg.Namespace,
 		S3Bucket:         m.cfg.S3Bucket,
@@ -193,6 +252,7 @@ func (m *Manager) podSettings() podspec.Settings {
 		GitDepth:         m.cfg.GitDepth,
 		ControllerAPIURL: m.cfg.ControllerAPIURL,
 		PluginConfigMap:  pluginConfigMapName,
+		ConfigConfigMap:  configMap,
 		ImagePullSecrets: m.cfg.ImagePullSecrets,
 	}
 	return s
@@ -320,6 +380,30 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 				SecretKeyRef: &corev1.SecretKeySelector{
 					LocalObjectReference: corev1.LocalObjectReference{Name: m.cfg.ProviderSecretName},
 					Key:                  "OPENCODE_API_KEY",
+					Optional:             ptrTo(true),
+				},
+			},
+		})
+		// The built-in "opencode" provider resolves OPENCODE_API_KEY natively;
+		// OPENCODE_PROVIDER_SECRET predates it and stays for existing consumers.
+		// Both plus COMMANDCODE_API_KEY come from the same ExternalSecret-synced
+		// secret and are optional for the same reason as above.
+		envVars = append(envVars, corev1.EnvVar{
+			Name: "OPENCODE_API_KEY",
+			ValueFrom: &corev1.EnvVarSource{
+				SecretKeyRef: &corev1.SecretKeySelector{
+					LocalObjectReference: corev1.LocalObjectReference{Name: m.cfg.ProviderSecretName},
+					Key:                  "OPENCODE_API_KEY",
+					Optional:             ptrTo(true),
+				},
+			},
+		})
+		envVars = append(envVars, corev1.EnvVar{
+			Name: "COMMANDCODE_API_KEY",
+			ValueFrom: &corev1.EnvVarSource{
+				SecretKeyRef: &corev1.SecretKeySelector{
+					LocalObjectReference: corev1.LocalObjectReference{Name: m.cfg.ProviderSecretName},
+					Key:                  "COMMANDCODE_API_KEY",
 					Optional:             ptrTo(true),
 				},
 			},

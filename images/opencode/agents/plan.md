@@ -1,7 +1,7 @@
 ---
 description: Plans the changes to prepare for implementation.
 mode: primary
-model: opencode-go/deepseek-v4-pro
+model: commandcode/glm-5.3
 permissions:
   - action: edit
     resource: "*"
