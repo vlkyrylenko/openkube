@@ -16,16 +16,14 @@ permissions:
 jobs:
   gitleaks:
     name: Secret scanning
-    # Temporary: runs on the custom runner to save GitHub Actions minutes.
-    # Switch to ubuntu-latest in PR #49 before making the repository public.
-    runs-on: gha-runners-openkube
+    runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
-          fetch-depth: 0
+          fetch-depth: 0 # gitleaks needs the full history to scan commits
 
       - name: gitleaks
         uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2
@@ -35,18 +33,16 @@ jobs:
 
   codeql:
     name: CodeQL analysis (go)
-    # Temporary: runs on the custom runner to save GitHub Actions minutes.
-    # Switch to ubuntu-latest in PR #49 before making the repository public.
-    runs-on: gha-runners-openkube
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       security-events: write # upload SARIF results to the Security tab
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Go
-        uses: actions/setup-go@v4
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
 

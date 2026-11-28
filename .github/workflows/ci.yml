@@ -15,7 +15,7 @@ concurrency:
 jobs:
   lint-build:
     name: Lint and build
-    runs-on: gha-runners-openkube
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       pull-requests: read
@@ -58,7 +58,7 @@ jobs:
 
   test:
     name: Test
-    runs-on: gha-runners-openkube
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v7
