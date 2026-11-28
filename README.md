@@ -64,6 +64,9 @@ Environment variables:
 | `WORKSPACE_SERVER_PASSWORD` | *(empty)* | Master secret material from which each workspace's OpenCode server password is derived (per-workspace HMAC, delivered as `OPENCODE_PASSWORD`). Empty leaves each pod's server on its own generated password and disables pairing links. Supply it via a Kubernetes Secret in the deployment |
 | `OPENKUBE_API_TOKEN` | *(empty)* | Static bearer token required on all API requests (except `/health`). Empty = API unauthenticated |
 | `OPENKUBE_API_TOKEN_SECRET_NAME` | *(empty)* | Secret name (key `token`) used to hand workspace pods `OPENKUBE_API_TOKEN` at runtime instead of writing the plain value into pod specs |
+| `WORKSPACE_ALLOWED_IMAGE_REGISTRIES` | *(empty)* | Comma-separated registry prefixes restricting the per-request image override (e.g. `ghcr.io/vlkyrylenko`). Empty allows any image. Restrict it in production: whoever can pick the image runs arbitrary code in the cluster |
+| `MAX_WORKSPACES` | `0` | Cap on concurrently managed workspace pods; additional creates are rejected with `429`. `0` = unlimited |
+| `WORKSPACE_POD_RUN_AS_NON_ROOT` | `true` | Enforce `runAsNonRoot` on workspace pods. Set `false` only for legacy root-run workspace images |
 | `S3_BUCKET` | *(empty)* | Session-data backup bucket; with `S3_SECRET_NAME` set, enables preflight restore + backup sidecar |
 | `S3_REGION` | `ca-central-1` | AWS region for the bucket |
 | `S3_SECRET_NAME` | *(empty)* | Secret (keys `access_key_id`, `secret_access_key`) injected as AWS creds for restore/backup |

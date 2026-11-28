@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -47,7 +48,12 @@ const (
 
 var nonDNS = regexp.MustCompile(`[^a-z0-9\-.]`)
 
-// Project-related sentinel errors for API-level mapping.
+// Sentinel errors for request-level validation. The API layer maps these to
+// 4xx responses instead of a generic 500.
+var (
+	ErrInvalidInput   = stderrors.New("invalid request")
+	ErrWorkspaceLimit = stderrors.New("workspace limit reached")
+) // Project-related sentinel errors for API-level mapping.
 var (
 	ErrProjectExists   = stderrors.New("project already exists")
 	ErrProjectNotFound = stderrors.New("project not found")
@@ -86,6 +92,22 @@ type Config struct {
 
 	// GitDepth is passed to git clone as --depth. 0 clones full history.
 	GitDepth int
+
+	// AllowedImageRegistries, when non-empty, restricts the per-request
+	// image override to images under one of these registry prefixes
+	// (e.g. "ghcr.io/vlkyrylenko"). An empty list allows any image — the
+	// historical behavior. Setting it matters: whoever can pick the image
+	// runs arbitrary code in the cluster.
+	AllowedImageRegistries []string
+
+	// MaxWorkspaces caps concurrently managed workspace pods (0 = unlimited).
+	// Rejected creates surface as 429 to the API caller.
+	MaxWorkspaces int
+
+	// RunAsNonRoot is passed through to the pod builder; see
+	// podspec.Settings.RunAsNonRoot. Pointer so the secure default applies
+	// even when the controller env var is unset.
+	RunAsNonRoot *bool
 
 	// ControllerAPIURL is the in-cluster URL of this controller's API
 	// (e.g. http://opencode-k8s-controller.example.svc:3000). When set,
@@ -254,6 +276,7 @@ func (m *Manager) podSettings() podspec.Settings {
 		PluginConfigMap:  pluginConfigMapName,
 		ConfigConfigMap:  configMap,
 		ImagePullSecrets: m.cfg.ImagePullSecrets,
+		RunAsNonRoot:     m.cfg.RunAsNonRoot,
 	}
 	return s
 }
@@ -320,6 +343,32 @@ type CreateWorkspaceInput struct {
 
 // CreateWorkspace creates a pod, service, and HTTPRoute for a workspace.
 func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput) error {
+	if m.cfg.MaxWorkspaces > 0 {
+		podList := &corev1.PodList{}
+		err := m.client.List(ctx, podList,
+			client.InNamespace(m.cfg.Namespace),
+			client.MatchingLabels{labelManagedBy: managerValue},
+		)
+		if err != nil {
+			return fmt.Errorf("count workspaces: %w", err)
+		}
+		if len(podList.Items) >= m.cfg.MaxWorkspaces {
+			return fmt.Errorf("%w: %d/%d workspaces", ErrWorkspaceLimit, len(podList.Items), m.cfg.MaxWorkspaces)
+		}
+	}
+
+	if req.GitURL != "" {
+		u, err := url.Parse(req.GitURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return fmt.Errorf("%w: gitUrl must be an absolute http(s) URL", ErrInvalidInput)
+		}
+	}
+	for k := range req.Env {
+		if !envNameRe.MatchString(k) {
+			return fmt.Errorf("%w: env var name %q must match [A-Za-z_][A-Za-z0-9_]*", ErrInvalidInput, k)
+		}
+	}
+
 	name := SanitizeName(req.ID)
 	image := req.Image
 	if image == "" {
@@ -327,6 +376,9 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 	}
 	if image == "" {
 		image = "ghcr.io/vlkyrylenko/openkube/opencode:latest"
+	}
+	if err := imageAllowed(image, m.cfg.AllowedImageRegistries); err != nil {
+		return err
 	}
 
 	labels := m.labels(req.ID)
@@ -348,6 +400,12 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 		annotations[annotationExpiresAt] = exp
 	}
 	for k, v := range req.Annotations {
+		// The opencode.ai/ annotation namespace is controller-managed
+		// (created-at, expires-at drive TTL cleanup); request-supplied
+		// keys under it would let a caller forge or clear its own expiry.
+		if strings.HasPrefix(k, "opencode.ai/") {
+			continue
+		}
 		annotations[k] = v
 	}
 
@@ -991,6 +1049,27 @@ func projectFromConfigMap(cm *corev1.ConfigMap) *ProjectState {
 
 func ptrTo[T any](v T) *T {
 	return &v
+}
+
+// envNameRe restricts caller-supplied env var names to POSIX identifiers.
+// Anything else is rejected rather than passed through: it either fails pod
+// validation late or smuggles surprising values into the container env.
+var envNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// imageAllowed enforces the configured registry allowlist. An empty
+// allowlist permits any image (historical behavior); each entry must be a
+// prefix at a path boundary, so "ghcr.io/vlky" allows "ghcr.io/vlky/x:1"
+// but not "ghcr.io/vlkyattacker/x".
+func imageAllowed(image string, allowed []string) error {
+	if len(allowed) == 0 {
+		return nil
+	}
+	for _, reg := range allowed {
+		if image == reg || strings.HasPrefix(image, reg+"/") {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: image %q is not under an allowed registry (%s)", ErrInvalidInput, image, strings.Join(allowed, ", "))
 }
 
 func firstNonEmpty(values ...string) string {

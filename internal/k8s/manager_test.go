@@ -545,3 +545,75 @@ func authHeaderFor(master, name string) (string, error) {
 	b := base64.StdEncoding.EncodeToString([]byte("opencode:" + podspec.WorkspaceServerPassword(master, name)))
 	return "Basic " + b, nil
 }
+
+func TestCreateWorkspaceValidations(t *testing.T) {
+	ctx := context.Background()
+	m := testManager(t)
+
+	// gitUrl scheme restriction
+	err := m.CreateWorkspace(ctx, &CreateWorkspaceInput{ID: "w1", Name: "W", ProjectID: "p", GitURL: "ftp://example.com/repo"})
+	if !stderrors.Is(err, ErrInvalidInput) {
+		t.Fatalf("ftp gitUrl: want ErrInvalidInput, got %v", err)
+	}
+	err = m.CreateWorkspace(ctx, &CreateWorkspaceInput{ID: "w1", Name: "W", ProjectID: "p", GitURL: "http://169.254.169.254/latest"})
+	if err != nil {
+		t.Fatalf("http gitUrl should pass scheme validation (network policy is the SSRF layer): %v", err)
+	}
+
+	// env name restriction
+	err = m.CreateWorkspace(ctx, &CreateWorkspaceInput{ID: "w1", Name: "W", ProjectID: "p", Env: map[string]string{"bad-name": "v"}})
+	if !stderrors.Is(err, ErrInvalidInput) {
+		t.Fatalf("bad env name: want ErrInvalidInput, got %v", err)
+	}
+
+	// registry allowlist
+	c := fake.NewClientBuilder().WithScheme(testScheme(t)).Build()
+	mr := NewManager(c, Config{Namespace: "opencode-workspaces", WorkspaceHost: "ws.test", AllowedImageRegistries: []string{"ghcr.io/vlkyrylenko"}})
+	err = mr.CreateWorkspace(ctx, &CreateWorkspaceInput{ID: "w2", Name: "W", ProjectID: "p", Image: "docker.io/library/alpine:3"})
+	if !stderrors.Is(err, ErrInvalidInput) {
+		t.Fatalf("foreign image: want ErrInvalidInput, got %v", err)
+	}
+	err = mr.CreateWorkspace(ctx, &CreateWorkspaceInput{ID: "w2", Name: "W", ProjectID: "p", Image: "ghcr.io/vlkyrylenko/openkube/opencode:latest"})
+	if err != nil {
+		t.Fatalf("allowed image rejected: %v", err)
+	}
+}
+
+func TestReservedAnnotationsNotOverridable(t *testing.T) {
+	ctx := context.Background()
+	m := testManager(t)
+
+	if err := m.CreateWorkspace(ctx, &CreateWorkspaceInput{
+		ID: "ws-ann", Name: "W", ProjectID: "p",
+		Annotations: map[string]string{
+			"opencode.ai/expires-at": "2999-01-01T00:00:00Z", // TTL evasion
+			"user.example.com/tag":   "ok",
+		},
+	}); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	pod := &corev1.Pod{}
+	if err := m.client.Get(ctx, types.NamespacedName{Name: "ws-ann", Namespace: "opencode-workspaces"}, pod); err != nil {
+		t.Fatalf("get pod: %v", err)
+	}
+	if pod.Annotations["opencode.ai/expires-at"] == "2999-01-01T00:00:00Z" {
+		t.Fatal("controller-managed opencode.ai/ annotations must not be overridable")
+	}
+	if pod.Annotations["user.example.com/tag"] != "ok" {
+		t.Fatal("non-reserved annotation was dropped")
+	}
+}
+
+func TestMaxWorkspacesCap(t *testing.T) {
+	ctx := context.Background()
+	c := fake.NewClientBuilder().WithScheme(testScheme(t)).Build()
+	m := NewManager(c, Config{Namespace: "opencode-workspaces", WorkspaceHost: "ws.test", MaxWorkspaces: 1})
+
+	if err := m.CreateWorkspace(ctx, &CreateWorkspaceInput{ID: "w-a", Name: "A", ProjectID: "p"}); err != nil {
+		t.Fatalf("first create: %v", err)
+	}
+	err := m.CreateWorkspace(ctx, &CreateWorkspaceInput{ID: "w-b", Name: "B", ProjectID: "p"})
+	if !stderrors.Is(err, ErrWorkspaceLimit) {
+		t.Fatalf("second create: want ErrWorkspaceLimit, got %v", err)
+	}
+}

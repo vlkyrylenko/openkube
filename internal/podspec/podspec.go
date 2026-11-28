@@ -64,6 +64,12 @@ type Settings struct {
 	ConfigConfigMap string
 
 	ImagePullSecrets []string
+
+	// RunAsNonRoot enforces runAsNonRoot on workspace pods. The pointer
+	// defaults the secure way: nil means true, so only an explicit false
+	// (controller env WORKSPACE_POD_RUN_AS_NON_ROOT=false) relaxes it —
+	// needed only for legacy root-run workspace images.
+	RunAsNonRoot *bool
 }
 
 // RestoreEnabled reports whether S3 restore/backup is fully configured.
@@ -101,6 +107,15 @@ type Request struct {
 	LocalDirectory string
 }
 
+// shQuote POSIX-single-quotes a string so it can be embedded safely in a sh
+// script: every user-controlled value (git URL, branch, project ID, workspace
+// name) passed into the preflight template must go through this. Raw
+// interpolation is shell injection — the preflight script runs with the
+// workspace image's capabilities.
+func shQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
 // preflightData feeds the workspace-preflight shell template. The steps that
 // actually spend time (S3 restore, git clone) are independent — they write to
 // different volumes — so they run as parallel background jobs and are waited
@@ -110,8 +125,7 @@ type preflightData struct {
 	Clone      bool
 	CloneCmd   string // fully quoted git clone command, built in Go
 	Restore    bool
-	Bucket     string
-	Name       string // sanitized workspace name (= S3 key suffix)
+	RestoreSrc string // shell-quoted s3://bucket/workspaces/<name> source
 	Excludes   string // shell-quoted render of backup.ExcludePatterns
 	MarkerCmd  string
 	Seed       bool
@@ -127,7 +141,7 @@ command -v git >/dev/null 2>&1 || { echo "preflight image lacks git; set WORKSPA
 ( cd /workspace && {{.CloneCmd}} ) & pid_clone=$!
 {{- end}}
 {{- if .Restore}}
-( if [ -f /data/opencode/opencode.db ]; then echo "Session database already exists, skipping restore"; else echo "Restoring session data from S3..."; aws s3 sync s3://{{.Bucket}}/workspaces/{{.Name}} /data{{.Excludes}} || echo "No data in S3 yet, continuing..."; fi ) & pid_restore=$!
+( if [ -f /data/opencode/opencode.db ]; then echo "Session database already exists, skipping restore"; else echo "Restoring session data from S3..."; aws s3 sync {{.RestoreSrc}} /data{{.Excludes}} || echo "No data in S3 yet, continuing..."; fi ) & pid_restore=$!
 {{- end}}
 {{- if .Restore}}
 wait "$pid_restore"
@@ -206,8 +220,7 @@ func preflightContainer(s Settings, r Request) corev1.Container {
 
 	data := preflightData{
 		Restore:    s.RestoreEnabled(),
-		Bucket:     s.S3Bucket,
-		Name:       r.Name,
+		RestoreSrc: shQuote("s3://" + s.S3Bucket + "/workspaces/" + r.Name),
 		Excludes:   preflightExcludes(),
 		Clone:      r.GitURL != "",
 		Seed:       s.ControllerAPIURL != "",
@@ -227,16 +240,16 @@ func preflightContainer(s Settings, r Request) corev1.Container {
 			depthFlag = fmt.Sprintf(" --depth %d", s.GitDepth)
 		}
 		if r.GitBranch != "" {
-			data.CloneCmd = fmt.Sprintf("git clone --branch \"%s\" --single-branch%s \"%s\" .", r.GitBranch, depthFlag, cloneURL)
+			data.CloneCmd = fmt.Sprintf("git clone --branch %s --single-branch%s %s .", shQuote(r.GitBranch), depthFlag, shQuote(cloneURL))
 		} else {
-			data.CloneCmd = fmt.Sprintf("git clone%s \"%s\" .", depthFlag, cloneURL)
+			data.CloneCmd = fmt.Sprintf("git clone%s %s .", depthFlag, shQuote(cloneURL))
 		}
 	}
 
-	data.MarkerCmd = fmt.Sprintf("mkdir -p /workspace/.git && echo '%s' > /workspace/.git/opencode", r.ProjectID)
+	data.MarkerCmd = fmt.Sprintf("mkdir -p /workspace/.git && echo %s > /workspace/.git/opencode", shQuote(r.ProjectID))
 	if r.LocalDirectory != "" {
-		data.MarkerCmd += fmt.Sprintf(" && mkdir -p \"$(dirname '%s')\" && ln -sfn /workspace '%s'",
-			r.LocalDirectory, r.LocalDirectory)
+		data.MarkerCmd += fmt.Sprintf(" && mkdir -p \"$(dirname %s)\" && ln -sfn /workspace %s",
+			shQuote(r.LocalDirectory), shQuote(r.LocalDirectory))
 	}
 
 	env := append([]corev1.EnvVar{{Name: "GIT_TERMINAL_PROMPT", Value: "0"}}, s3EnvVars(s)...)
@@ -255,12 +268,13 @@ func preflightContainer(s Settings, r Request) corev1.Container {
 	}
 
 	return corev1.Container{
-		Name:         "workspace-preflight",
-		Image:        setupImage,
-		Command:      []string{"sh", "-c"},
-		Args:         []string{render(preflightTemplate, data)},
-		Env:          env,
-		VolumeMounts: mounts,
+		Name:            "workspace-preflight",
+		Image:           setupImage,
+		Command:         []string{"sh", "-c"},
+		Args:            []string{render(preflightTemplate, data)},
+		Env:             env,
+		SecurityContext: containerSecurityContext(),
+		VolumeMounts:    mounts,
 	}
 }
 
@@ -301,6 +315,7 @@ func appContainer(r Request) corev1.Container {
 			PeriodSeconds:    2,
 			FailureThreshold: 3,
 		},
+		SecurityContext: containerSecurityContext(),
 		VolumeMounts: []corev1.VolumeMount{
 			{Name: "workspace", MountPath: "/workspace"},
 			{Name: "data", MountPath: "/data"},
@@ -325,6 +340,7 @@ func backupSidecar(s Settings, podName string) corev1.Container {
 		ImagePullPolicy: corev1.PullAlways,
 		Command:         []string{backup.BinaryPath},
 		Args:            []string{"sync"},
+		SecurityContext: containerSecurityContext(),
 		Env: append(s3EnvVars(s),
 			corev1.EnvVar{Name: backup.EnvBucket, Value: s.S3Bucket},
 			corev1.EnvVar{Name: backup.EnvPrefix, Value: "workspaces/" + podName},
@@ -370,6 +386,26 @@ func volumes(s Settings) []corev1.Volume {
 	return vols
 }
 
+// podSecurityContext is the baseline every workspace pod runs with: no
+// service account token (workspace pods never talk to the Kubernetes API),
+// RuntimeDefault seccomp, and non-root unless explicitly disabled.
+func podSecurityContext(runAsNonRoot bool) *corev1.PodSecurityContext {
+	return &corev1.PodSecurityContext{
+		RunAsNonRoot:   ptr.To(runAsNonRoot),
+		SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+	}
+}
+
+// containerSecurityContext hardens each container: no privilege
+// escalation, all capabilities dropped. These never break a normal
+// non-root image; they close the easy container-escape paths.
+func containerSecurityContext() *corev1.SecurityContext {
+	return &corev1.SecurityContext{
+		AllowPrivilegeEscalation: ptr.To(false),
+		Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+	}
+}
+
 // Build assembles the full workspace pod: one merged preflight init
 // container, the opencode server, and the backup sidecar when S3 is on.
 func Build(s Settings, r Request) *corev1.Pod {
@@ -383,6 +419,8 @@ func Build(s Settings, r Request) *corev1.Pod {
 		pullSecrets = append(pullSecrets, corev1.LocalObjectReference{Name: sec})
 	}
 
+	runAsNonRoot := s.RunAsNonRoot == nil || *s.RunAsNonRoot
+
 	return &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:        r.Name,
@@ -391,7 +429,9 @@ func Build(s Settings, r Request) *corev1.Pod {
 			Annotations: r.Annotations,
 		},
 		Spec: corev1.PodSpec{
-			RestartPolicy: corev1.RestartPolicyAlways,
+			RestartPolicy:                corev1.RestartPolicyAlways,
+			AutomountServiceAccountToken: ptr.To(false),
+			SecurityContext:              podSecurityContext(runAsNonRoot),
 			InitContainers: []corev1.Container{
 				preflightContainer(s, r),
 			},

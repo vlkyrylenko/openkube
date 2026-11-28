@@ -91,9 +91,13 @@ func (s *Server) handleListWorkspaces(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// maxBodyBytes bounds request bodies. Workspace creates carry small JSON
+// payloads; anything larger is either a bug or abuse.
+const maxBodyBytes = 1 << 20 // 1 MiB
+
 func (s *Server) handleCreateWorkspace(w http.ResponseWriter, r *http.Request) {
 	var req schema.CreateWorkspaceRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
@@ -116,7 +120,14 @@ func (s *Server) handleCreateWorkspace(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.manager.CreateWorkspace(r.Context(), input); err != nil {
 		slog.Error("create workspace failed", "id", req.ID, "error", err)
-		writeError(w, http.StatusInternalServerError, "failed to create workspace")
+		switch {
+		case errors.Is(err, k8s.ErrInvalidInput):
+			writeError(w, http.StatusBadRequest, err.Error())
+		case errors.Is(err, k8s.ErrWorkspaceLimit):
+			writeError(w, http.StatusTooManyRequests, "workspace limit reached")
+		default:
+			writeError(w, http.StatusInternalServerError, "failed to create workspace")
+		}
 		return
 	}
 
@@ -200,7 +211,7 @@ func (s *Server) handleListProjects(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	var req schema.CreateProjectRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
