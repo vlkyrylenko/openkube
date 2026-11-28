@@ -1,5 +1,10 @@
 name: Build and Push Controller
 
+# NOTE: runs on a self-hosted runner (gha-runners-openkube). This workflow
+# triggers only on push/workflow_dispatch — never add a pull_request trigger
+# here while it stays self-hosted: fork PR code would execute on our runners.
+# The Security and CI workflows run on GitHub-hosted runners for that reason.
+
 on:
   push:
     branches: [master]
