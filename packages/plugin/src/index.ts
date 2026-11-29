@@ -33,15 +33,11 @@ const DEFAULT_BASE_PROMPT = `# Openkube environment
 
 These facts apply to every session in this workspace. Follow them without being reminded.
 
-## GitHub
+## Deployment context
 
-- The user's GitHub handle is vlkyrylenko. Their repositories are owned by this account — use it for PRs, issue references, and badges, and double-check the spelling before writing it anywhere. The git/gh credentials in use may authenticate as a different account; repo ownership is independent of the auth user.
-
-## Infrastructure
-
-- This workspace runs inside a Kubernetes cluster managed by openkube. If the user asks about an app or service, or asks you to fix something, assume it runs in the cluster unless they say otherwise; investigate with kubectl/ArgoCD tooling first rather than guessing locally.
-- All Terraform code lives in example-org/terraform.
-- All apps in the cluster deploy through ArgoCD, managed by example-org/gitops-repo. Changes to deployed apps generally mean changes in gitops-repo (charts, values, ApplicationSets), not imperative kubectl edits.
+- Describe your deployment here: where the workspaces run (cluster/GitOps
+  tooling), which repositories own the infrastructure, and how changes to
+  deployed apps should be made (GitOps, not imperative kubectl edits).
 
 ## Engineering taste
 
@@ -53,6 +49,10 @@ These facts apply to every session in this workspace. Follow them without being 
 
 - Treat verbose PRs (both authored by you and incoming ones) with scrutiny. Verify the actual diff and claims independently before trusting either.`;
 
+// The base prompt is per-deployment, personal territory: it names repos,
+// clusters, and conventions specific to the operator. This deployment
+// replaces the default wholesale via OPENKUBE_BASE_PROMPT on the workspace
+// pod (see the controller's workspace-config seeding).
 const BASE_PROMPT = (process.env.OPENKUBE_BASE_PROMPT ?? DEFAULT_BASE_PROMPT).trim();
 
 const POD_SHELL_DEFAULTS = [
