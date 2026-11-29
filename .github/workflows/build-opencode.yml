@@ -6,6 +6,7 @@ on:
     tags: ['v*']
     paths:
       - 'images/opencode/**'
+      - 'packages/plugin/**'
       - '.github/workflows/build-opencode.yml'
   workflow_dispatch:
 
