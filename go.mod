@@ -3,7 +3,7 @@ module github.com/vlkyrylenko/openkube
 go 1.26.0
 
 require (
-	github.com/go-chi/chi/v5 v5.2.1
+	github.com/go-chi/chi/v5 v5.5.0
 	k8s.io/api v0.36.1
 	k8s.io/apimachinery v0.36.1
 	k8s.io/utils v0.0.0-20261023123148-ca04ba58ecab
