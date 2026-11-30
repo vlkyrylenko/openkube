@@ -1,0 +1,37 @@
+name: Site Preview
+
+# Publishes site/ from a pull request to
+# https://vlkyrylenko.github.io/openkube/preview/pr-<number>/
+# so the portfolio page can be reviewed in a browser before merge,
+# by anyone with the link. The preview is removed when the PR closes.
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, closed]
+    paths:
+      - 'site/**'
+      - '.github/workflows/site-preview.yml'
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: site-preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  preview:
+    name: Deploy / retire preview
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Publish preview
+        uses: rossjrw/pr-preview-action@v1.2
+        with:
+          source-dir: site/
+          preview-branch: gh-pages
+          umbrella-dir: preview
+          action: auto
