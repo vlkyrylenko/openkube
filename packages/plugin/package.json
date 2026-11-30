@@ -1,0 +1,20 @@
+{
+  "name": "opencode-k8s-workspaces",
+  "version": "0.3.0",
+  "type": "module",
+  "description": "OpenCode plugin: project management tools and commands for openkube",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "e2e": "bun run e2e-check.ts"
+  },
+  "dependencies": {
+    "@opencode/plugin": "^2.3.2"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.5",
+    "typescript": "^7.0.0"
+  }
+}
