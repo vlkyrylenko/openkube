@@ -1,9 +1,13 @@
 # openkube
 
+[![openkube — disposable AI coding workspaces in Kubernetes](site/assets/banner.svg)](https://vlkyrylenko.github.io/openkube/)
+
 [![Build and Push Controller](https://github.com/vlkyrylenko/openkube/actions/workflows/build.yml/badge.svg)](https://github.com/vlkyrylenko/openkube/actions/workflows/build.yml)
 [![Site](https://img.shields.io/badge/site-vlkyrylenko.github.io%2Fopenkube-22d3ee)](https://vlkyrylenko.github.io/openkube/)
 
 OpenCode Kubernetes workspace controller — spin up remote OpenCode workspaces in Kubernetes.
+
+🌐 **Interactive overview:** [vlkyrylenko.github.io/openkube](https://vlkyrylenko.github.io/openkube/) — the problem it solves, how it works, and its security model as a single visual page.
 
 > **Status: alpha.** Experimental, single-tenant by design, intended for
 > evaluation and homelab use. See [SECURITY.md](SECURITY.md) for required
@@ -13,6 +17,8 @@ OpenCode Kubernetes workspace controller — spin up remote OpenCode workspaces 
 ## Architecture
 
 The controller creates per-workspace resources in your cluster:
+
+[![Architecture diagram — clients, controller, Gateway API, workspace pod and S3 state](site/assets/architecture.svg)](https://vlkyrylenko.github.io/openkube/#architecture)
 
 - **Pod** — runs `opencode serve` with a git-cloned workspace. Before serving, a
   single `workspace-preflight` init container runs the S3 session restore and the
