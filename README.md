@@ -7,6 +7,8 @@
 
 OpenCode Kubernetes workspace controller — spin up remote OpenCode workspaces in Kubernetes.
 
+🌐 **Interactive overview:** [vlkyrylenko.github.io/openkube](https://vlkyrylenko.github.io/openkube/) — the problem it solves, how it works, and its security model as a single visual page.
+
 > **Status: alpha.** Experimental, single-tenant by design, intended for
 > evaluation and homelab use. See [SECURITY.md](SECURITY.md) for required
 > deployment hardening and the documented limitations before exposing it to
