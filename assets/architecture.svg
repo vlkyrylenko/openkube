@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 620" role="img" aria-label="Openkube architecture: clients reach workspace pods through a Gateway API; the controller creates and reaps pods; sessions persist in S3.">
+  <defs>
+    <linearGradient id="gV" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#a78bfa"/><stop offset="1" stop-color="#7c5cfc"/></linearGradient>
+    <linearGradient id="gC" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#22d3ee"/><stop offset="1" stop-color="#3b82f6"/></linearGradient>
+    <linearGradient id="gB" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#818cf8"/><stop offset="1" stop-color="#5b6cff"/></linearGradient>
+    <linearGradient id="gA" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fbbf24"/><stop offset="1" stop-color="#f59e0b"/></linearGradient>
+    <linearGradient id="gT" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#34d399"/><stop offset="1" stop-color="#14b8a6"/></linearGradient>
+    <linearGradient id="frame" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6e7bff" stop-opacity="0.5"/><stop offset="1" stop-color="#22d3ee" stop-opacity="0.35"/></linearGradient>
+    <marker id="aV" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#a78bfa"/></marker>
+    <marker id="aC" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#22d3ee"/></marker>
+    <marker id="aB" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#818cf8"/></marker>
+    <marker id="aA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#fbbf24"/></marker>
+    <marker id="aT" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#34d399"/></marker>
+  </defs>
+
+  <!-- baked panel background -->
+  <rect x="0.75" y="0.75" width="1238.5" height="618.5" rx="18" fill="#0a0f1e" stroke="url(#frame)" stroke-width="1.5"/>
+
+  <!-- decorative glows -->
+  <circle cx="1150" cy="70" r="120" fill="#22d3ee" opacity="0.05"/>
+  <circle cx="330" cy="560" r="150" fill="#6e7bff" opacity="0.05"/>
+
+  <!-- controller -->
+  <rect x="50" y="60" width="260" height="168" rx="14" fill="#0d1426" stroke="url(#gV)" stroke-width="1.5"/>
+  <text x="180" y="92" text-anchor="middle" font-family="'Inter',system-ui,-apple-system,'Segoe UI',sans-serif" font-size="16" font-weight="600" fill="#e6edf7">openkube controller</text>
+  <text x="180" y="116" text-anchor="middle" font-family="'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12" fill="#93a1bd">Go · chi REST API</text>
+  <text x="180" y="138" text-anchor="middle" font-family="'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12" fill="#93a1bd">TTL reaper · pairing links</text>
+  <text x="180" y="160" text-anchor="middle" font-family="'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12" fill="#93a1bd">scoped HMAC tokens</text>
+  <rect x="115" y="174" width="130" height="26" rx="13" fill="none" stroke="#a78bfa" stroke-opacity=".45"/>
+  <text x="180" y="191" text-anchor="middle" font-family="'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11" fill="#c4b5fd">POST /workspaces</text>
+
+  <!-- clients -->
+  <rect x="50" y="380" width="260" height="180" rx="14" fill="#0d1426" stroke="url(#gT)" stroke-width="1.5"/>
+  <text x="180" y="412" text-anchor="middle" font-family="'Inter',system-ui,-apple-system,'Segoe UI',sans-serif" font-size="16" font-weight="600" fill="#e6edf7">clients</text>
+  <rect x="70" y="428" width="104" height="40" rx="10" fill="#101a30" stroke="#34d399" stroke-opacity=".4"/>
+  <text x="122" y="453" text-anchor="middle" font-family="'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12" fill="#a7f3d0">TUI</text>
+  <rect x="186" y="428" width="104" height="40" rx="10" fill="#101a30" stroke="#34d399" stroke-opacity=".4"/>
+  <text x="238" y="453" text-anchor="middle" font-family="'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12" fill="#a7f3d0">Web UI</text>
+  <rect x="70" y="482" width="104" height="40" rx="10" fill="#101a30" stroke="#34d399" stroke-opacity=".4"/>
+  <text x="122" y="507" text-anchor="middle" font-family="'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12" fill="#a7f3d0">mobile</text>
+  <rect x="186" y="482" width="104" height="40" rx="10" fill="#101a30" stroke="#34d399" stroke-opacity=".4"/>
+  <text x="238" y="507" text-anchor="middle" font-family="'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12" fill="#a7f3d0">IDE</text>
+
+  <!-- gateway -->
+  <rect x="430" y="270" width="250" height="120" rx="14" fill="#0d1426" stroke="url(#gC)" stroke-width="1.5"/>
+  <text x="555" y="302" text-anchor="middle" font-family="'Inter',system-ui,-apple-system,'Segoe UI',sans-serif" font-size="16" font-weight="600" fill="#e6edf7">Gateway API</text>
+  <text x="555" y="326" text-anchor="middle" font-family="'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12" fill="#93a1bd">wildcard TLS</text>
+  <text x="555" y="348" text-anchor="middle" font-family="'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12" fill="#93a1bd">HTTPRoute per workspace</text>
+
+  <!-- workspace pod -->
+  <rect x="760" y="80" width="430" height="340" rx="16" fill="#0d1426" stroke="url(#gB)" stroke-width="1.5"/>
+  <text x="975" y="112" text-anchor="middle" font-family="'Inter',system-ui,-apple-system,'Segoe UI',sans-serif" font-size="16" font-weight="600" fill="#e6edf7">workspace pod</text>
+  <rect x="790" y="130" width="370" height="58" rx="10" fill="#101a30" stroke="#818cf8" stroke-opacity=".45"/>
+  <text x="975" y="154" text-anchor="middle" font-family="'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#c7d2fe">preflight init · git clone ∥ S3 restore</text>
+  <text x="975" y="174" text-anchor="middle" font-family="'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11" fill="#818cf8">runs in the workspace image — no extra pulls</text>
+  <rect x="790" y="204" width="370" height="58" rx="10" fill="#101a30" stroke="#818cf8" stroke-opacity=".45"/>
+  <text x="975" y="228" text-anchor="middle" font-family="'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#c7d2fe">opencode serve — the agent itself</text>
+  <text x="975" y="248" text-anchor="middle" font-family="'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11" fill="#818cf8">full web UI · TUI · IDE · mobile clients</text>
+  <rect x="790" y="278" width="370" height="58" rx="10" fill="#101a30" stroke="#818cf8" stroke-opacity=".45"/>
+  <text x="975" y="302" text-anchor="middle" font-family="'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#c7d2fe">openkube-backup sidecar</text>
+  <text x="975" y="322" text-anchor="middle" font-family="'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11" fill="#818cf8">sync every 300 s · final sync on SIGTERM</text>
+  <rect x="790" y="352" width="370" height="44" rx="10" fill="none" stroke="#818cf8" stroke-opacity=".25" stroke-dasharray="5 5"/>
+  <text x="975" y="379" text-anchor="middle" font-family="'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" fill="#93a1bd">ClusterIP :4096 · NetworkPolicy · non-root</text>
+
+  <!-- S3 -->
+  <path d="M800 502v58a80 16 0 0 0 160 0v-58" fill="#0d1426" stroke="url(#gA)" stroke-width="1.5"/>
+  <ellipse cx="880" cy="502" rx="80" ry="16" fill="#101a30" stroke="url(#gA)" stroke-width="1.5"/>
+  <text x="880" y="556" text-anchor="middle" font-family="'Inter',system-ui,-apple-system,'Segoe UI',sans-serif" font-size="15" font-weight="600" fill="#fde68a">S3 · session state</text>
+
+  <!-- arrows: control plane -->
+  <path d="M310 110 H760" fill="none" stroke="#a78bfa" stroke-width="1.5" stroke-dasharray="6 6" marker-end="url(#aV)"/>
+  <text x="535" y="98" text-anchor="middle" font-family="'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" fill="#c4b5fd">creates Pod · Service · HTTPRoute · seeds plugin</text>
+  <path d="M180 228 V250 H555 V270" fill="none" stroke="#a78bfa" stroke-width="1.5" stroke-dasharray="6 6" marker-end="url(#aV)"/>
+  <text x="360" y="243" text-anchor="middle" font-family="'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11" fill="#c4b5fd">attaches route</text>
+
+  <!-- arrows: data plane -->
+  <path d="M310 470 L430 340" fill="none" stroke="#34d399" stroke-width="1.8" marker-end="url(#aT)"/>
+  <text x="352" y="375" font-family="'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" fill="#a7f3d0" transform="rotate(-32 352 375)">https://&lt;id&gt;.workspaces.…</text>
+  <path d="M680 330 H760" fill="none" stroke="#22d3ee" stroke-width="1.8" marker-end="url(#aC)"/>
+  <text x="720" y="318" text-anchor="middle" font-family="'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11" fill="#67e8f9">→ :4096</text>
+
+  <!-- arrows: S3 data flow -->
+  <path d="M860 486 V424" fill="none" stroke="#fbbf24" stroke-width="1.5" stroke-dasharray="5 5" marker-end="url(#aA)"/>
+  <text x="838" y="459" text-anchor="end" font-family="'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11" fill="#fde68a">restore</text>
+  <path d="M1010 420 V484" fill="none" stroke="#fbbf24" stroke-width="1.8" marker-end="url(#aA)"/>
+  <text x="1032" y="459" font-family="'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11" fill="#fde68a">backup</text>
+
+  <!-- legend -->
+  <g font-family="'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11" fill="#93a1bd">
+    <path d="M50 608 H86" stroke="#22d3ee" stroke-width="1.8"/>
+    <text x="94" y="612">data plane</text>
+    <path d="M180 608 H216" stroke="#a78bfa" stroke-width="1.5" stroke-dasharray="6 6"/>
+    <text x="224" y="612">control plane</text>
+    <text x="1240" y="612" text-anchor="end" fill="#64748b">state lives in S3 — every pod is disposable</text>
+  </g>
+</svg>

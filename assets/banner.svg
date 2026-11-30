@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" font-family="'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif" role="img" aria-label="openkube — disposable OpenCode workspaces in Kubernetes">
+  <defs>
+    <linearGradient id="brand" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#6e7bff"/><stop offset="1" stop-color="#22d3ee"/>
+    </linearGradient>
+    <linearGradient id="word" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#818cf8"/><stop offset="1" stop-color="#22d3ee"/>
+    </linearGradient>
+    <linearGradient id="term" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#6e7bff" stop-opacity="0.6"/><stop offset="1" stop-color="#22d3ee" stop-opacity="0.45"/>
+    </linearGradient>
+    <filter id="soft" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="34"/>
+    </filter>
+    <pattern id="grid" width="80" height="80" patternUnits="userSpaceOnUse">
+      <path d="M80 0H0V80" fill="none" stroke="#9aa7ff" stroke-opacity="0.05" stroke-width="1"/>
+    </pattern>
+  </defs>
+
+  <!-- background -->
+  <rect width="1280" height="640" fill="#070b16"/>
+  <circle cx="140" cy="-20" r="420" fill="#6e7bff" opacity="0.14" filter="url(#soft)"/>
+  <circle cx="1160" cy="-60" r="380" fill="#22d3ee" opacity="0.12" filter="url(#soft)"/>
+  <circle cx="640" cy="720" r="440" fill="#34d399" opacity="0.07" filter="url(#soft)"/>
+  <rect width="1280" height="640" fill="url(#grid)"/>
+
+  <!-- wordmark -->
+  <g transform="translate(88,64)">
+    <path d="M20 0 37.3 10v20L20 40 2.7 30V10z" fill="none" stroke="url(#brand)" stroke-width="2.6"/>
+    <path d="M13 14l6 6-6 6M22 26h6" stroke="url(#brand)" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <text x="140" y="95" font-size="26" font-weight="700" fill="#e6edf7" letter-spacing="-0.4">openkube</text>
+  <text x="140" y="115" font-size="12" fill="#64748b" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">disposable AI coding workspaces · kubernetes controller</text>
+
+  <!-- kicker -->
+  <rect x="88" y="162" width="296" height="26" rx="13" fill="rgba(110,123,255,0.08)" stroke="rgba(110,123,255,0.35)"/>
+  <text x="236" y="179.5" text-anchor="middle" font-size="12" letter-spacing="2" fill="#93a1bd" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">OPEN SOURCE · KUBERNETES · GO</text>
+
+  <!-- headline -->
+  <text x="86" y="250" font-size="42" font-weight="700" fill="#e6edf7" letter-spacing="-1">Your AI coding agent shouldn't</text>
+  <text x="86" y="302" font-size="42" font-weight="700" letter-spacing="-1">live on <tspan fill="url(#word)">your laptop.</tspan></text>
+
+  <!-- sub -->
+  <text x="88" y="352" font-size="16.5" fill="#93a1bd">Disposable, remote OpenCode workspaces in Kubernetes —</text>
+  <text x="88" y="378" font-size="16.5" fill="#93a1bd">persistent sessions, one API call per project, automatic cleanup.</text>
+
+  <!-- chips -->
+  <g font-size="13" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
+    <rect x="88" y="424" width="81" height="28" rx="14" fill="rgba(148,163,255,0.07)" stroke="rgba(148,163,255,0.14)"/>
+    <text x="128.5" y="442.5" text-anchor="middle" fill="#93a1bd">Go 1.27</text>
+    <rect x="179" y="424" width="112" height="28" rx="14" fill="rgba(148,163,255,0.07)" stroke="rgba(148,163,255,0.14)"/>
+    <text x="235" y="442.5" text-anchor="middle" fill="#93a1bd">Gateway API</text>
+    <rect x="301" y="424" width="57" height="28" rx="14" fill="rgba(148,163,255,0.07)" stroke="rgba(148,163,255,0.14)"/>
+    <text x="329.5" y="442.5" text-anchor="middle" fill="#93a1bd">Helm</text>
+    <rect x="368" y="424" width="73" height="28" rx="14" fill="rgba(148,163,255,0.07)" stroke="rgba(148,163,255,0.14)"/>
+    <text x="404.5" y="442.5" text-anchor="middle" fill="#93a1bd">ArgoCD</text>
+    <rect x="451" y="424" width="42" height="28" rx="14" fill="rgba(148,163,255,0.07)" stroke="rgba(148,163,255,0.14)"/>
+    <text x="472" y="442.5" text-anchor="middle" fill="#93a1bd">S3</text>
+    <rect x="503" y="424" width="49" height="28" rx="14" fill="rgba(148,163,255,0.07)" stroke="rgba(148,163,255,0.14)"/>
+    <text x="527.5" y="442.5" text-anchor="middle" fill="#93a1bd">MIT</text>
+  </g>
+
+  <!-- status -->
+  <text x="88" y="488" font-size="13" fill="#64748b" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">status: <tspan fill="#fbbf24">alpha</tspan> — single-tenant by design, homelab-grade</text>
+
+  <!-- url -->
+  <g transform="translate(88,540)">
+    <rect width="270" height="34" rx="17" fill="rgba(34,211,238,0.06)" stroke="rgba(34,211,238,0.35)"/>
+    <circle cx="18" cy="17" r="4" fill="#22d3ee"/>
+    <text x="34" y="22" font-size="14" fill="#67e8f9" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">vlkyrylenko.github.io/openkube</text>
+  </g>
+
+  <!-- terminal -->
+  <g transform="rotate(-1.2 995 350)">
+    <ellipse cx="985" cy="352" rx="270" ry="170" fill="#22d3ee" opacity="0.10" filter="url(#soft)"/>
+    <ellipse cx="900" cy="330" rx="220" ry="150" fill="#6e7bff" opacity="0.10" filter="url(#soft)"/>
+    <rect x="790" y="216" width="410" height="268" rx="14" fill="#0d1420" stroke="url(#term)" stroke-width="1.5"/>
+    <path d="M790 256h410" stroke="rgba(148,163,255,0.12)"/>
+    <circle cx="812" cy="236" r="5" fill="#fb7185"/>
+    <circle cx="830" cy="236" r="5" fill="#fbbf24"/>
+    <circle cx="848" cy="236" r="5" fill="#34d399"/>
+    <text x="1178" y="241" text-anchor="end" font-size="12" fill="#64748b" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">~/cluster</text>
+    <g font-size="12" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
+      <text x="812" y="288"><tspan fill="#34d399" font-weight="700">$</tspan> <tspan fill="#e6edf7">curl -s -X POST $OPENKUBE/workspaces \</tspan></text>
+      <text x="816" y="314" fill="#e6edf7">-d '{"name":"portfolio", "gitUrl":</text>
+      <text x="820" y="340" fill="#e6edf7">"github.com/vlkyrylenko/openkube"}'</text>
+      <text x="812" y="366" fill="#c7d2fe">{"id":"wrk_9f2c","url":"wrk_9f2c.workspaces.k8s"}</text>
+      <text x="812" y="392"><tspan fill="#34d399" font-weight="700">$</tspan> <tspan fill="#e6edf7">curl -s $OPENKUBE/workspaces/wrk_9f2c/pair</tspan></text>
+      <text x="812" y="418" fill="#c7d2fe">{"url":"…/auth/connect/k7Qm","expires_in":300}</text>
+      <text x="812" y="448" fill="#34d399">✓ pairing link opened — session restored</text>
+    </g>
+  </g>
+</svg>
