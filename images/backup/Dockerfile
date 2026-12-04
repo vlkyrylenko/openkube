@@ -16,7 +16,7 @@ COPY cmd/backup ./cmd/backup
 COPY internal/backup ./internal/backup
 RUN CGO_ENABLED=0 GOOS=linux go build -o openkube-backup ./cmd/backup
 
-FROM alpine:3.24
+FROM alpine:3.25
 
 # The app execs the aws CLI directly (argv, no shell wrapper); alpine ships
 # aws-cli v2 in community.

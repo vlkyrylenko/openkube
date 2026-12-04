@@ -4,7 +4,7 @@
 # OPENCODE_VERSION (see .github/workflows/build-opencode.yml).
 #
 # renovate: datasource=docker depName=alpine
-FROM alpine:3.24
+FROM alpine:3.25
 
 # podman build does not inject TARGETARCH; default matches the cluster (amd64).
 ARG TARGETARCH=amd64
