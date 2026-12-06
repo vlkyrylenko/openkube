@@ -1,0 +1,2 @@
+# Backs the master ruleset's require_code_owner_review, which matches nobody without this file.
+* @vlkyrylenko
