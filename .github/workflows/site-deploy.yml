@@ -53,6 +53,7 @@ jobs:
         id: sync
         working-directory: publish
         run: |
+          set -euo pipefail
           rsync -a ../src/site/ ./
           git config user.name 'github-actions[bot]'
           git config user.email 'github-actions[bot]@users.noreply.github.com'
