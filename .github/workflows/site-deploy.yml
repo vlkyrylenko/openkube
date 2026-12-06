@@ -1,8 +1,16 @@
 name: Site Deploy
 
 # Publishes site/ to the root of the gh-pages branch on merge to master.
-# keep_files preserves the preview/ directories managed by
-# site-preview.yml until their pull requests close.
+#
+# gh-pages requires a pull request (branch ruleset), so deploys go
+# through a short-lived PR that GITHUB_TOKEN merges itself: no
+# approvals are required on gh-pages PRs, and pushing the temporary
+# deploy branch is unaffected. This replaces the previous direct push
+# (peaceiris/actions-gh-pages), which the ruleset would reject.
+#
+# Parity with the old action: site content is overlaid without deleting
+# files that only exist on gh-pages (keep_files semantics), so the
+# preview/ directories managed by site-preview.yml are preserved.
 
 on:
   push:
@@ -14,26 +22,59 @@ on:
 
 permissions:
   contents: write
+  pull-requests: write
 
 concurrency:
   group: site-deploy
   cancel-in-progress: false
 
+env:
+  GH_REPO: ${{ github.repository }}
+  GH_TOKEN: ${{ github.token }}
+
 jobs:
   deploy:
-    name: Publish to gh-pages
+    name: Publish to gh-pages via pull request
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: Checkout gh-pages
         uses: actions/checkout@v7
-
-      - name: Deploy to GitHub Pages
-        uses: peaceiris/actions-gh-pages@v4
         with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: ./site
-          publish_branch: gh-pages
-          keep_files: true
-          user_name: 'github-actions[bot]'
-          user_email: 'github-actions[bot]@users.noreply.github.com'
-          commit_message: 'site: deploy from master@${{ github.sha }}'
+          ref: gh-pages
+          path: publish
+
+      - name: Checkout master content
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          path: src
+
+      - name: Sync site content
+        id: sync
+        working-directory: publish
+        run: |
+          set -euo pipefail
+          rsync -a ../src/site/ ./
+          git config user.name 'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No site changes to publish."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            git commit -m "site: deploy from master@${{ github.sha }}"
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Open and merge deploy pull request
+        if: steps.sync.outputs.changed == 'true'
+        working-directory: publish
+        run: |
+          set -euo pipefail
+          BRANCH=deploy/site
+          git push origin "HEAD:refs/heads/${BRANCH}" --force
+          gh pr create --head "${BRANCH}" --base gh-pages \
+            --title "site: deploy from master@${{ github.sha }}" \
+            --body "Automated site deploy for master@${{ github.sha }}." || true
+          gh pr merge "${BRANCH}" --squash
+          git push origin --delete "${BRANCH}" || true

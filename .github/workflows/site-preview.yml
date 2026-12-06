@@ -4,6 +4,11 @@ name: Site Preview
 # https://vlkyrylenko.github.io/openkube/preview/pr-<number>/
 # so the portfolio page can be reviewed in a browser before merge,
 # by anyone with the link. The preview is removed when the PR closes.
+#
+# gh-pages requires a pull request (branch ruleset), so previews go
+# through a short-lived PR that GITHUB_TOKEN merges itself. This
+# replaces rossjrw/pr-preview-action, whose direct push to gh-pages
+# the ruleset would reject.
 
 on:
   pull_request:
@@ -20,18 +25,64 @@ concurrency:
   group: site-preview-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
+env:
+  GH_REPO: ${{ github.repository }}
+  GH_TOKEN: ${{ github.token }}
+
 jobs:
   preview:
     name: Deploy / retire preview
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: Checkout gh-pages
         uses: actions/checkout@v7
-
-      - name: Publish preview
-        uses: rossjrw/pr-preview-action@v1.2
         with:
-          source-dir: site/
-          preview-branch: gh-pages
-          umbrella-dir: preview
-          action: auto
+          ref: gh-pages
+          path: publish
+
+      - name: Checkout PR content
+        if: github.event.action != 'closed'
+        uses: actions/checkout@v7
+        with:
+          path: src
+
+      - name: Sync preview content
+        id: sync
+        working-directory: publish
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          RETIRE: ${{ github.event.action == 'closed' }}
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          DIR="preview/pr-${PR_NUMBER}"
+          if [ "${RETIRE}" = "true" ]; then
+            rm -rf "${DIR}"
+          else
+            mkdir -p "${DIR}"
+            rsync -a --delete ../src/site/ "${DIR}/"
+          fi
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Nothing to change for preview of #${PR_NUMBER}."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            git commit -m "site: preview for #${PR_NUMBER}"
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish via pull request
+        if: steps.sync.outputs.changed == 'true'
+        working-directory: publish
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          BRANCH="preview-deploy/pr-${PR_NUMBER}"
+          git push origin "HEAD:refs/heads/${BRANCH}" --force
+          gh pr create --head "${BRANCH}" --base gh-pages \
+            --title "site: preview for #${PR_NUMBER}" \
+            --body "Automated preview publish for #${PR_NUMBER}." || true
+          gh pr merge "${BRANCH}" --squash
+          git push origin --delete "${BRANCH}" || true
