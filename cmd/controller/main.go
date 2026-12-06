@@ -35,6 +35,7 @@ func main() {
 	s3BackupInterval, _ := strconv.Atoi(getEnv("S3_BACKUP_INTERVAL", "300"))
 	imagePullSecrets := getEnvList("IMAGE_PULL_SECRETS")
 	providerSecretName := getEnv("PROVIDER_SECRET_NAME", "")
+	providerSecretEnvKeys := getEnvList("PROVIDER_SECRET_ENV_KEYS")
 	controllerAPIURL := getEnv("CONTROLLER_API_URL", "")
 	apiToken := getEnv("OPENKUBE_API_TOKEN", "")
 	apiTokenSecretName := getEnv("OPENKUBE_API_TOKEN_SECRET_NAME", "")
@@ -74,6 +75,7 @@ func main() {
 		BackupImage:            backupImage,
 		ImagePullSecrets:       imagePullSecrets,
 		ProviderSecretName:     providerSecretName,
+		ProviderSecretEnvKeys:  providerSecretEnvKeys,
 		ControllerAPIURL:       controllerAPIURL,
 		APIToken:               apiToken,
 		APITokenSecretName:     apiTokenSecretName,

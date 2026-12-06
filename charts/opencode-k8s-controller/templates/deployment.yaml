@@ -79,6 +79,10 @@ spec:
             - name: PROVIDER_SECRET_NAME
               value: {{ . | quote }}
             {{- end }}
+            {{- with .Values.config.providerSecretEnvKeys }}
+            - name: PROVIDER_SECRET_ENV_KEYS
+              value: {{ join "," . | quote }}
+            {{- end }}
             {{- with .Values.config.apiTokenSecretName }}
             - name: OPENKUBE_API_TOKEN_SECRET_NAME
               value: {{ . | quote }}
