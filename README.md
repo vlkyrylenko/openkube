@@ -86,6 +86,16 @@ Environment variables:
 | `S3_BACKUP_INTERVAL` | `300` | Seconds between sidecar backup passes |
 | `BACKUP_IMAGE` | `ghcr.io/vlkyrylenko/openkube/backup:latest` | Image running the `openkube-backup` sidecar |
 
+The seeded workspace config (`internal/workspaceconfig/opencode.jsonc`) connects
+workspace pods to HashiCorp's hosted Terraform MCP server
+(https://mcp.terraform.io/mcp). The server rejects requests without a token, and
+the token reaches pods through the provider secret: add `TFE_TOKEN` as a key in
+the secret named by `PROVIDER_SECRET_NAME` and list it in
+`PROVIDER_SECRET_ENV_KEYS` (e.g. `PROVIDER_SECRET_ENV_KEYS=TFE_TOKEN`). Use a
+read-only Terraform Cloud team token — the hosted endpoint runs no
+infrastructure-mutating tools, and the token's own permissions bound what the
+read tools can see.
+
 ## Authentication
 
 When `OPENKUBE_API_TOKEN` is set, the API accepts only requests with
