@@ -34,6 +34,7 @@ ExternalSecrets, SOPS, ...):
 | Controller API token | `secrets.apiToken.name` and `config.apiTokenSecretName` (same secret) | `token` |
 | Workspace server password | `secrets.serverPassword.name` | `password` |
 | Workspace provider keys | `config.providerSecretName` | `OPENCODE_API_KEY`, `COMMANDCODE_API_KEY` (optional) |
+| Extra provider env keys | `config.providerSecretName` + `config.providerSecretEnvKeys` | any keys listed there, injected as optional env vars of the same name |
 | S3 restore/backup | `config.s3SecretName` | `access_key_id`, `secret_access_key` |
 
 The API-token secret must exist in `config.namespace` before the first

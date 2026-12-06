@@ -78,6 +78,10 @@ type Config struct {
 	BackupImage        string
 	ImagePullSecrets   []string
 	ProviderSecretName string
+	// ProviderSecretEnvKeys lists additional keys handed to workspace pods
+	// as env vars from the provider secret. Each becomes an optional
+	// secretKeyRef (a missing key or secret degrades to an unset var).
+	ProviderSecretEnvKeys []string
 
 	// PrimaryProvider selects the config seeded into fresh workspace config
 	// dirs. Only "commandcode" is supported today; any other value (or "")
@@ -470,6 +474,28 @@ func (m *Manager) CreateWorkspace(ctx context.Context, req *CreateWorkspaceInput
 				},
 			},
 		})
+		for _, key := range m.cfg.ProviderSecretEnvKeys {
+			if !envNameRe.MatchString(key) {
+				// Same validation as request-supplied env names: a bad
+				// configured key must fail workspace creation, not surface
+				// later as a rejected pod spec.
+				return fmt.Errorf("%w: provider env key %q must match [A-Za-z_][A-Za-z0-9_]*", ErrInvalidInput, key)
+			}
+			switch key {
+			case "OPENCODE_PROVIDER_SECRET", "OPENCODE_API_KEY", "COMMANDCODE_API_KEY":
+				continue
+			}
+			envVars = append(envVars, corev1.EnvVar{
+				Name: key,
+				ValueFrom: &corev1.EnvVarSource{
+					SecretKeyRef: &corev1.SecretKeySelector{
+						LocalObjectReference: corev1.LocalObjectReference{Name: m.cfg.ProviderSecretName},
+						Key:                  key,
+						Optional:             ptrTo(true),
+					},
+				},
+			})
+		}
 	}
 
 	// When configured, tell the plugin which controller API to talk to. The

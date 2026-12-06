@@ -284,6 +284,62 @@ func TestProviderSecretIsOptional(t *testing.T) {
 	t.Fatal("opencode container not found")
 }
 
+func TestProviderSecretEnvKeys(t *testing.T) {
+	ctx := context.Background()
+
+	c := fake.NewClientBuilder().WithScheme(testScheme(t)).Build()
+	m := NewManager(c, Config{
+		Namespace:             "opencode-workspaces",
+		WorkspaceHost:         "ws.test",
+		ProviderSecretName:    "opencode-secrets",
+		ProviderSecretEnvKeys: []string{"TF_TOKEN_app_terraform_io", "OPENCODE_API_KEY", "bad-name"},
+	})
+	err := m.CreateWorkspace(ctx, &CreateWorkspaceInput{ID: "ws-env", Name: "Env"})
+	if err == nil {
+		t.Fatal("expected invalid provider env key to fail workspace creation")
+	}
+
+	c = fake.NewClientBuilder().WithScheme(testScheme(t)).Build()
+	m = NewManager(c, Config{
+		Namespace:             "opencode-workspaces",
+		WorkspaceHost:         "ws.test",
+		ProviderSecretName:    "opencode-secrets",
+		ProviderSecretEnvKeys: []string{"TF_TOKEN_app_terraform_io", "OPENCODE_API_KEY"},
+	})
+	if err := m.CreateWorkspace(ctx, &CreateWorkspaceInput{ID: "ws-env", Name: "Env"}); err != nil {
+		t.Fatalf("create workspace: %v", err)
+	}
+
+	pod := &corev1.Pod{}
+	if err := c.Get(ctx, types.NamespacedName{Name: "ws-env", Namespace: "opencode-workspaces"}, pod); err != nil {
+		t.Fatalf("get pod: %v", err)
+	}
+	counts := map[string]int{}
+	for _, ctr := range pod.Spec.Containers {
+		if ctr.Name != "opencode" {
+			continue
+		}
+		for _, e := range ctr.Env {
+			if e.Name == "TF_TOKEN_app_terraform_io" {
+				ref := e.ValueFrom.SecretKeyRef
+				if ref == nil || ref.Optional == nil || !*ref.Optional {
+					t.Fatalf("TF_TOKEN_app_terraform_io secretKeyRef must be optional, got %+v", ref)
+				}
+				if ref.Name != "opencode-secrets" || ref.Key != "TF_TOKEN_app_terraform_io" {
+					t.Fatalf("unexpected ref for TF_TOKEN_app_terraform_io: %+v", ref)
+				}
+			}
+			counts[e.Name]++
+		}
+	}
+	if counts["TF_TOKEN_app_terraform_io"] != 1 {
+		t.Fatalf("TF_TOKEN_app_terraform_io env missing or duplicated: %d", counts["TF_TOKEN_app_terraform_io"])
+	}
+	if counts["OPENCODE_API_KEY"] != 1 {
+		t.Fatalf("configured provider env key must not duplicate the built-in env var: %d", counts["OPENCODE_API_KEY"])
+	}
+}
+
 func TestWorkspaceConfigSeeding(t *testing.T) {
 	ctx := context.Background()
 

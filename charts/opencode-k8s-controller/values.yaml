@@ -123,6 +123,9 @@ config:
   # PROVIDER_SECRET_NAME — existing secret whose OPENCODE_API_KEY /
   # COMMANDCODE_API_KEY keys are handed to workspace pods (optional).
   providerSecretName: ""
+  # PROVIDER_SECRET_ENV_KEYS — extra secret keys handed to workspace pods as
+  # optional env vars from the provider secret (e.g. "TF_TOKEN_app_terraform_io").
+  providerSecretEnvKeys: []
   # OPENKUBE_API_TOKEN_SECRET_NAME — existing secret (key `token`) mounted
   # into workspace pods so the token never lands in pod specs. Must exist in
   # config.namespace before the first workspace starts.
