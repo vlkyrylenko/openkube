@@ -59,6 +59,18 @@
       }
     }
   },
+  "mcp": {
+    "servers": {
+      "terraform": {
+        "type": "remote",
+        "url": "https://mcp.terraform.io/mcp",
+        "oauth": false,
+        "headers": {
+          "Authorization": "Bearer {env:TFE_TOKEN}"
+        }
+      }
+    }
+  },
   "agents": {
     "general": { "model": "commandcode/deepseek-v4.1-flash" },
     "compaction": { "model": "commandcode/gpt-6-luna" },
