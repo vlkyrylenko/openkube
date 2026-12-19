@@ -73,7 +73,9 @@ func TestBuildPreflightMergedAndParallel(t *testing.T) {
 		t.Fatalf("exclude count drifted from backup package: %d vs %d",
 			strings.Count(script, "--exclude"), len(backup.ExcludePatterns))
 	}
-	if !strings.Contains(script, "mkdir -p /workspace/.git") || !strings.Contains(script, "/seed/index.ts") {
+	if !strings.Contains(script, "mkdir -p /workspace/.git") ||
+		!strings.Contains(script, "/seed/index.ts") ||
+		!strings.Contains(script, "/seed/review-loop.js") {
 		t.Fatalf("missing marker/seed steps:\n%s", script)
 	}
 

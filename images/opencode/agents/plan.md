@@ -1,7 +1,8 @@
 ---
 description: Plans the changes to prepare for implementation.
 mode: primary
-model: commandcode/glm-5.3
+model: commandcode/qwen4-max
+temperature: 0.1
 permissions:
   - action: edit
     resource: "*"

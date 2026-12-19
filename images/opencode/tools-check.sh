@@ -10,7 +10,8 @@ fail=0
 
 # 1. Every expected binary must be on PATH.
 for t in bash git ssh ssh-keygen jq yq fd fzf sqlite3 unzip tar make gcc g++ \
-         curl wget node npm python3 pip3 go aws kubectl helm terraform gh opencode; do
+         curl wget node npm python3 pip3 go aws kubectl helm terraform gh opencode \
+         actionlint git-filter-repo k9s pre-commit; do
   if command -v "$t" >/dev/null 2>&1; then
     echo "ok      $t"
   else
@@ -44,7 +45,7 @@ echo "aws=$aws_version"
 [ -w "$HOME" ] || { echo "HOME not writable: $HOME"; exit 1; }
 
 AGENTS_DIR="$HOME/.config/opencode/agents"
-for a in budget explore free plan sidekick turbo; do
+for a in budget explore free plan reviewer sidekick turbo; do
   if [ -f "$AGENTS_DIR/$a.md" ]; then
     echo "ok      agent/$a.md"
   else

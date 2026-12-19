@@ -222,6 +222,7 @@ fi
 
 mkdir -p /data/opencode/plugins
 cp -f /seed/index.ts /data/opencode/plugins/openkube.ts
+cp -f /seed/review-loop.js /data/opencode/plugins/review-loop.js
 {{- end}}`))
 
 // preflightExcludes renders the shared patterns as shell-quoted aws flags,

@@ -1,4 +1,5 @@
 import plugin from "./src/index.ts";
+import reviewLoop from "./src/review-loop.js";
 
 let failures = 0;
 function check(label: string, ok: boolean, detail = "") {
@@ -212,6 +213,227 @@ console.log("\n--- tokenFile: authorizes, trims, tolerates absence ---");
     await Bun.$`rm -f ${tmpFile}`.quiet();
   }
   process.env.OPENKUBE_API_TOKEN = saved ?? "";
+}
+
+console.log("\n--- review loop: registration, edit detection, verdicts, laps ---");
+{
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  // Mock ctx for the review-loop plugin: sessions/children/messages are
+  // mutable state the scenarios drive, events are pushed through a manual
+  // queue honoring the plugin's abort signal.
+  function makeReviewCtx(
+    opts: Record<string, unknown>,
+    sessions: {
+      parent: { agent: string };
+      messages: Record<string, any[]>;
+      children: any[];
+      pendingPermissions?: any[];
+    },
+  ) {
+    const synth: any[] = [];
+    let contextHook: ((event: any) => void) | undefined;
+    const queue: any[] = [];
+    const waiters: ((r: IteratorResult<any>) => void)[] = [];
+
+    const ctx: any = {
+      options: opts,
+      session: {
+        async hook(name: string, cb: any) {
+          if (name === "context") contextHook = cb;
+        },
+        async get({ sessionID }: any) {
+          return { id: sessionID, parentID: undefined, agent: sessions.parent.agent };
+        },
+        async context({ sessionID }: any) {
+          return sessions.messages[sessionID] ?? [];
+        },
+        async list() {
+          return { data: sessions.children };
+        },
+        async synthetic(input: any) {
+          synth.push(input);
+        },
+      },
+      permission: {
+        async list() {
+          return { data: sessions.pendingPermissions ?? [] };
+        },
+      },
+      event: {
+        subscribe({ signal }: any) {
+          return {
+            [Symbol.asyncIterator]() {
+              return {
+                next: (): Promise<IteratorResult<any>> => {
+                  if (queue.length > 0) return Promise.resolve({ value: queue.shift(), done: false });
+                  return new Promise((resolve) => {
+                    const settle = () => {
+                      const i = waiters.indexOf(resolve);
+                      if (i >= 0) waiters.splice(i, 1);
+                      resolve({ value: undefined, done: true });
+                    };
+                    waiters.push(resolve);
+                    signal?.addEventListener("abort", settle, { once: true });
+                  });
+                },
+              };
+            },
+          };
+        },
+      },
+    };
+    return {
+      ctx,
+      synth,
+      hookFor: (agent: string) => {
+        const event = { agent, system: [] as any[] };
+        contextHook?.(event);
+        return event;
+      },
+      fire: (type: string, sessionID: string) => {
+        queue.push({ type, data: { sessionID } });
+        while (waiters.length > 0 && queue.length > 0) waiters.shift()!({ value: queue.shift(), done: false });
+      },
+    };
+  }
+
+  const anchor = { type: "user", id: "u1", time: { created: 100 }, metadata: {} };
+  const editMsg = (created: number, path: string) => ({
+    type: "assistant",
+    time: { created },
+    snapshot: { files: [] },
+    content: [{ type: "tool", name: "edit", state: { status: "ok", input: { path } } }],
+  });
+  const verdictMsg = (created: number, text: string) => ({
+    type: "assistant",
+    time: { created },
+    content: [{ type: "text", text }],
+  });
+
+  console.log("  · edits in subagent child sessions trigger the loop");
+  {
+    const messages: Record<string, any[]> = {
+      ses_rev: [anchor],
+      ses_sub: [editMsg(150, "/workspace/main.go")],
+    };
+    const sessions = {
+      parent: { agent: "sidekick" },
+      messages,
+      children: [{ id: "ses_sub", agent: "budget", time: { created: 120, updated: 300, idle: 300, busy: 0 } }],
+    };
+    const h = makeReviewCtx({ settleMs: 10, maxLaps: 2 }, sessions);
+    const cleanup = await reviewLoop.setup(h.ctx);
+    await sleep(30);
+    check("quiet before idle", h.synth.length === 0, `synth=${h.synth.length}`);
+    h.fire("session.idle", "ses_rev");
+    await sleep(80);
+    check("child edit nudges on lap 1",
+      h.synth.length === 1 &&
+      h.synth[0].text.includes("lap 1/2") &&
+      h.synth[0].text.includes("/workspace/main.go"),
+      JSON.stringify(h.synth.map((s: any) => s.text.slice(0, 60))));
+
+    messages.ses_rev1 = [verdictMsg(350, "main.go: stray narration comment.\nVERDICT: FAIL")];
+    sessions.children = [
+      { id: "ses_sub", agent: "budget", time: { created: 120, updated: 300, idle: 300, busy: 0 } },
+      { id: "ses_rev1", agent: "reviewer", time: { created: 200, updated: 400, idle: 400, busy: 0 } },
+    ];
+    h.fire("session.idle", "ses_rev");
+    await sleep(80);
+    check("failing verdict nudges again with findings",
+      h.synth.length === 2 &&
+      h.synth[1].text.includes("lap 2/2") &&
+      h.synth[1].text.includes("VERDICT: FAIL"));
+
+    h.fire("session.idle", "ses_rev");
+    await sleep(80);
+    check("lap limit exhausts and says so",
+      h.synth.length === 3 &&
+      h.synth[2].text.includes("was not satisfied within 2 laps"));
+    cleanup();
+  }
+
+  console.log("  · a passing review after the last edit satisfies the loop");
+  {
+    const sessions = {
+      parent: { agent: "sidekick" },
+      messages: {
+        ses_rev: [anchor],
+        ses_sub: [editMsg(150, "/workspace/main.go")],
+        ses_rev1: [verdictMsg(350, "No findings.\nVERDICT: PASS")],
+      } as Record<string, any[]>,
+      children: [
+        { id: "ses_sub", agent: "budget", time: { created: 120, updated: 300, idle: 300, busy: 0 } },
+        { id: "ses_rev1", agent: "reviewer", time: { created: 200, updated: 400, idle: 400, busy: 0 } },
+      ],
+    };
+    const h = makeReviewCtx({ settleMs: 10, maxLaps: 2 }, sessions);
+    const cleanup = await reviewLoop.setup(h.ctx);
+    h.fire("session.idle", "ses_rev");
+    await sleep(80);
+    check("passing verdict stops the loop", h.synth.length === 0, `synth=${h.synth.length}`);
+    cleanup();
+  }
+
+  console.log("  · busy children and pending permissions hold the loop");
+  {
+    const sessions = {
+      parent: { agent: "sidekick" },
+      messages: { ses_rev: [anchor], ses_sub: [editMsg(150, "/workspace/main.go")] },
+      children: [{ id: "ses_sub", agent: "budget", time: { created: 120, updated: 300, idle: 0, busy: 400 } }],
+    };
+    const h = makeReviewCtx({ settleMs: 10, maxLaps: 2 }, sessions);
+    const cleanup = await reviewLoop.setup(h.ctx);
+    h.fire("session.idle", "ses_rev");
+    await sleep(80);
+    check("busy child suppresses evaluation", h.synth.length === 0, `synth=${h.synth.length}`);
+    cleanup();
+  }
+  {
+    const sessions = {
+      parent: { agent: "sidekick" },
+      messages: { ses_rev: [anchor], ses_sub: [editMsg(150, "/workspace/main.go")] },
+      children: [{ id: "ses_sub", agent: "budget", time: { created: 120, updated: 300, idle: 300, busy: 0 } }],
+      pendingPermissions: [{ id: "p1" }],
+    };
+    const h = makeReviewCtx({ settleMs: 10, maxLaps: 2 }, sessions);
+    const cleanup = await reviewLoop.setup(h.ctx);
+    h.fire("session.idle", "ses_rev");
+    await sleep(80);
+    check("pending permission suppresses nudge", h.synth.length === 0, `synth=${h.synth.length}`);
+    cleanup();
+  }
+  {
+    const sessions = {
+      parent: { agent: "explore" },
+      messages: { ses_rev: [anchor, editMsg(150, "/workspace/main.go")] },
+      children: [],
+    };
+    const h = makeReviewCtx({ settleMs: 10, maxLaps: 2 }, sessions);
+    const cleanup = await reviewLoop.setup(h.ctx);
+    h.fire("session.idle", "ses_rev");
+    await sleep(80);
+    check("read-only parent agent is not gated", h.synth.length === 0, `synth=${h.synth.length}`);
+    cleanup();
+  }
+
+  console.log("  · context hook injects the contract only for gated agents");
+  {
+    const sessions = {
+      parent: { agent: "sidekick" },
+      messages: { ses_rev: [] },
+      children: [],
+    };
+    const h = makeReviewCtx({ settleMs: 10 }, sessions);
+    const cleanup = await reviewLoop.setup(h.ctx);
+    const gated = h.hookFor("sidekick");
+    check("contract injected for sidekick",
+      gated.system.length === 1 && gated.system[0].text.includes("MANDATORY REVIEW PROTOCOL"));
+    const ungated = h.hookFor("explore");
+    check("no contract for explore", ungated.system.length === 0);
+    cleanup();
+  }
 }
 
 server.stop();
