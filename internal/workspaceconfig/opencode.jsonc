@@ -52,6 +52,10 @@
           "modelID": "moonshotai/Kimi-K2.7-Code",
           "name": "Kimi K2.7 Code"
         },
+        "qwen4-max": {
+          "modelID": "Qwen/Qwen4-Max",
+          "name": "Qwen 4 Max"
+        },
         "glyph-cluster-free": {
           "modelID": "stealth/glyph-cluster:free",
           "name": "Glyph Cluster Free"

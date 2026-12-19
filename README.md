@@ -238,12 +238,19 @@ What the plugin provides:
   context, repo ownership, engineering rules) via a V2 session hook.
   Replace the whole block per deployment with the `OPENKUBE_BASE_PROMPT` env
   var on the workspace pod.
+- **Runs a review loop** (seeded alongside the plugin into workspace pods):
+  file-changing turns by `sidekick`, `turbo`, `budget`, or `build` must end
+  with a passing `reviewer` subagent verdict; the loop follows up with
+  synthetic messages up to a lap limit and then reports that the changes
+  went unreviewed. Opt out per workspace with `-review-loop` in the config
+  `plugins` list.
 - **Defaults workspace permissions** so agents don't get prompted for their
   own volumes: `external_directory` allows `/data/**`, `/workspace/**` and
-  `~/**`; `shell` allows everything except destructive (`sudo`, `rm -rf`) and
-  dependency-installing commands (`npm`, `apk`, `pip`, `go install`,
-  `helm repo add`), which stay on `ask`/`deny`. These rules are prepended,
-  so explicit user config always wins on ties.
+  `~/**`; `shell` allows everything except destructive commands (`sudo`,
+  `rm -rf` in every flag spelling, `find -delete`) and dependency-installing
+  commands (`npm`, `apk`, `pip`, `go install`, `helm repo add`), which stay
+  on `ask`/`deny`. These rules are prepended, so explicit user config
+  always wins on ties.
 
 ### Workspaces
 

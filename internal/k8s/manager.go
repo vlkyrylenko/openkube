@@ -188,6 +188,7 @@ func (m *Manager) EnsurePluginConfigMap(ctx context.Context) error {
 	data := map[string]string{}
 	for _, f := range []struct{ key, path string }{
 		{"index.ts", "src/index.ts"},
+		{"review-loop.js", "src/review-loop.js"},
 	} {
 		b, err := pluginfs.Files.ReadFile(f.path)
 		if err != nil {

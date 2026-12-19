@@ -39,7 +39,11 @@ RUN apk add --no-cache \
     go \
     aws-cli \
     kubectl \
-    helm
+    helm \
+    actionlint \
+    git-filter-repo \
+    k9s \
+    pre-commit
 
 RUN case "$TARGETARCH" in \
       amd64) arch=x64 ;; \

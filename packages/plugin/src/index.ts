@@ -45,6 +45,13 @@ These facts apply to every session in this workspace. Follow them without being 
 - Do not create new Helm charts or packages when a well-maintained community or official chart/module exists. Prefer upstream.
 - Never install new tools or packages (apk, npm, pip, go install, helm repos) without the user's explicit consent.
 
+## Output and secrets
+
+- Write every URL in chat responses as bare plain text on its own line — never Markdown link syntax such as [label](https://example.com) or <https://example.com>, which terminal clients render unusable. Keep each URL complete on a single line. Take PR and issue URLs from tool output (the gh pr create result, gh pr view --json url -q .url) and copy them verbatim instead of reconstructing them from memory.
+- Do not add markdown summary files; conclusions belong in the conversation or in the artifact the task asked for.
+- Before committing on a branch that already has a PR, check gh pr view <branch> --json state and abort the commit and the push if it is not OPEN — a commit on a merged or closed branch delivers nothing. When unsure a PR exists for the branch, run the check anyway: an error means no PR is associated and committing proceeds.
+- Treat credential values (API keys, tokens, passwords, private keys) as radioactive: never print, quote, copy, or propagate them in responses, tool arguments, commands, logs, diffs, or generated files. Reference secrets by name — env var, secret key, file path — never by value. Workspace pods carry live provider tokens in the environment; do not read or echo them. If a secret surfaces in tool output, redact it with [REDACTED] and name what was redacted, not the value.
+
 ## PRs and verification
 
 - Treat verbose PRs (both authored by you and incoming ones) with scrutiny. Verify the actual diff and claims independently before trusting either.`;
@@ -59,6 +66,13 @@ const POD_SHELL_DEFAULTS = [
   { action: "shell", resource: "sudo *", effect: "deny" as const },
   { action: "shell", resource: "rm -rf *", effect: "deny" as const },
   { action: "shell", resource: "rm -rf", effect: "deny" as const },
+  { action: "shell", resource: "rm -fr *", effect: "deny" as const },
+  { action: "shell", resource: "rm -r -f *", effect: "deny" as const },
+  { action: "shell", resource: "rm -f -r *", effect: "deny" as const },
+  { action: "shell", resource: "rm -rfd *", effect: "deny" as const },
+  { action: "shell", resource: "rm --recursive --force*", effect: "deny" as const },
+  { action: "shell", resource: "rm --force --recursive*", effect: "deny" as const },
+  { action: "shell", resource: "find * -delete*", effect: "deny" as const },
   { action: "shell", resource: "npm *", effect: "ask" as const },
   { action: "shell", resource: "apk *", effect: "ask" as const },
   { action: "shell", resource: "pip *", effect: "ask" as const },

@@ -120,7 +120,7 @@ func TestWorkspacePluginInjection(t *testing.T) {
 	if err := c.Get(ctx, types.NamespacedName{Name: pluginConfigMapName, Namespace: "opencode-workspaces"}, cm); err != nil {
 		t.Fatalf("get plugin configmap: %v", err)
 	}
-	for _, key := range []string{"index.ts"} {
+	for _, key := range []string{"index.ts", "review-loop.js"} {
 		if cm.Data[key] == "" {
 			t.Fatalf("plugin configmap missing embedded file %q", key)
 		}
@@ -156,7 +156,9 @@ func TestWorkspacePluginInjection(t *testing.T) {
 	// container (one spawn instead of four, restore/clone run in parallel).
 	seeded := false
 	for _, ic := range pod.Spec.InitContainers {
-		if ic.Name == "workspace-preflight" && strings.Contains(ic.Args[0], "/seed/index.ts") {
+		if ic.Name == "workspace-preflight" &&
+			strings.Contains(ic.Args[0], "/seed/index.ts") &&
+			strings.Contains(ic.Args[0], "/seed/review-loop.js") {
 			seeded = true
 		}
 	}

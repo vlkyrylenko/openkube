@@ -2,6 +2,7 @@
 description: Explore a given problem without making any changes.
 mode: all
 model: commandcode/glm-5.3-flash
+temperature: 0.2
 permissions:
   - action: edit
     resource: "*"

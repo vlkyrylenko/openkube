@@ -5,5 +5,5 @@ package pluginfs
 
 import "embed"
 
-//go:embed src/index.ts
+//go:embed src/index.ts src/review-loop.js
 var Files embed.FS
