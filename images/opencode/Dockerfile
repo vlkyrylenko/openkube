@@ -45,10 +45,6 @@ RUN apk add --no-cache \
     k9s \
     pre-commit
 
-COPY mcp/package.json mcp/package-lock.json /opt/terrakube-mcp/
-RUN cd /opt/terrakube-mcp \
-  && npm ci --omit=dev --ignore-scripts \
-  && npm cache clean --force
 
 RUN case "$TARGETARCH" in \
       amd64) arch=x64 ;; \

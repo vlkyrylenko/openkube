@@ -70,7 +70,7 @@
     "servers": {
       "terrakube": {
         "type": "local",
-        "command": ["node", "/opt/terrakube-mcp/node_modules/@terrakube/mcp-server/dist/index.js"],
+        "command": ["npx", "-y", "@terrakube/mcp-server@0.1.1"],
         "environment": {
           "TERRAKUBE_API_URL": "{env:TERRAKUBE_API_URL}",
           "TERRAKUBE_PAT_TOKEN": "{env:TERRAKUBE_PAT_TOKEN}"
