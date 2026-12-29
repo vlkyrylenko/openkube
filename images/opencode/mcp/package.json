@@ -1,0 +1,8 @@
+{
+  "name": "terrakube-mcp-runtime",
+  "private": true,
+  "description": "Build-time install of the Terrakube MCP server for the opencode workspace image",
+  "dependencies": {
+    "@terrakube/mcp-server": "0.1.1"
+  }
+}

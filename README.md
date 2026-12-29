@@ -87,8 +87,10 @@ Environment variables:
 | `BACKUP_IMAGE` | `ghcr.io/vlkyrylenko/openkube/backup:latest` | Image running the `openkube-backup` sidecar |
 
 The seeded workspace config (`internal/workspaceconfig/opencode.jsonc`) starts the
-Terrakube MCP server (`@terrakube/mcp-server`) as a local stdio server so workspace
-pods can read and drive Terrakube. It needs two environment variables:
+Terrakube MCP server (`@terrakube/mcp-server`, installed into the workspace image
+at build time from the committed lockfile in `images/opencode/mcp`) as a local
+stdio server so workspace pods can read and drive Terrakube. It needs two
+environment variables:
 `TERRAKUBE_API_URL` (e.g. `https://terrakube-api.example.com/api/v1/`) and
 `TERRAKUBE_PAT_TOKEN` (a Terrakube personal access token). Add both as keys in the
 secret named by `PROVIDER_SECRET_NAME` and list them in

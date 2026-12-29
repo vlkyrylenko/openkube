@@ -45,6 +45,13 @@ RUN apk add --no-cache \
     k9s \
     pre-commit
 
+# Terrakube MCP server, installed from the committed lockfile so transitive
+# dependencies are integrity-pinned; workspace pods run this local entrypoint.
+COPY mcp/package.json mcp/package-lock.json /opt/terrakube-mcp/
+RUN cd /opt/terrakube-mcp \
+  && npm ci --omit=dev --ignore-scripts \
+  && npm cache clean --force
+
 RUN case "$TARGETARCH" in \
       amd64) arch=x64 ;; \
       arm64) arch=arm64 ;; \
