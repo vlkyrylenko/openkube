@@ -11,6 +11,9 @@
     { "action": "integration.connect", "resource": "opencode", "effect": "allow" },
     { "action": "integration.connect", "resource": "opencode-go", "effect": "allow" }
   ],
+  "permissions": [
+    { "action": "terrakube_*", "resource": "*", "effect": "ask" }
+  ],
   "providers": {
     "commandcode": {
       "name": "Command Code",
