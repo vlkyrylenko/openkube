@@ -86,15 +86,16 @@ Environment variables:
 | `S3_BACKUP_INTERVAL` | `300` | Seconds between sidecar backup passes |
 | `BACKUP_IMAGE` | `ghcr.io/vlkyrylenko/openkube/backup:latest` | Image running the `openkube-backup` sidecar |
 
-The seeded workspace config (`internal/workspaceconfig/opencode.jsonc`) connects
-workspace pods to HashiCorp's hosted Terraform MCP server
-(https://mcp.terraform.io/mcp). The server rejects requests without a token, and
-the token reaches pods through the provider secret: add `TFE_TOKEN` as a key in
-the secret named by `PROVIDER_SECRET_NAME` and list it in
-`PROVIDER_SECRET_ENV_KEYS` (e.g. `PROVIDER_SECRET_ENV_KEYS=TFE_TOKEN`). Use a
-read-only Terraform Cloud team token — the hosted endpoint runs no
-infrastructure-mutating tools, and the token's own permissions bound what the
-read tools can see.
+The seeded workspace config (`internal/workspaceconfig/opencode.jsonc`) starts the
+Terrakube MCP server (`@terrakube/mcp-server`) as a local stdio server so workspace
+pods can read and drive Terrakube. It needs two environment variables:
+`TERRAKUBE_API_URL` (e.g. `https://terrakube-api.example.com/api/v1/`) and
+`TERRAKUBE_PAT_TOKEN` (a Terrakube personal access token). Add both as keys in the
+secret named by `PROVIDER_SECRET_NAME` and list them in
+`PROVIDER_SECRET_ENV_KEYS` (e.g.
+`PROVIDER_SECRET_ENV_KEYS=TERRAKUBE_API_URL,TERRAKUBE_PAT_TOKEN`). The MCP server
+exposes workspace and variable management tools, so bound the token's permissions
+to what workspace pods should be able to change.
 
 ## Authentication
 

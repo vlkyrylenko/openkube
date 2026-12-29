@@ -282,3 +282,5 @@ Also running inside the images:
 
 - AWS CLI (backup sidecar image) — Apache License, Version 2.0,
   (c) Amazon.com, Inc. or its affiliates.
+- @terrakube/mcp-server 0.1.1 (opencode workspace image) — Apache License, Version 2.0,
+  (c) Terrakube contributors (https://github.com/terrakube-io/mcp-server-terrakube).

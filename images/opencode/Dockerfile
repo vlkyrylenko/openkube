@@ -45,6 +45,7 @@ RUN apk add --no-cache \
     k9s \
     pre-commit
 
+
 RUN case "$TARGETARCH" in \
       amd64) arch=x64 ;; \
       arm64) arch=arm64 ;; \
