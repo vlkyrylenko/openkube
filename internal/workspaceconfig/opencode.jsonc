@@ -65,12 +65,12 @@
   },
   "mcp": {
     "servers": {
-      "terraform": {
-        "type": "remote",
-        "url": "https://mcp.terraform.io/mcp",
-        "oauth": false,
-        "headers": {
-          "Authorization": "Bearer {env:TFE_TOKEN}"
+      "terrakube": {
+        "type": "local",
+        "command": ["npx", "-y", "@terrakube/mcp-server@0.1.1"],
+        "environment": {
+          "TERRAKUBE_API_URL": "{env:TERRAKUBE_API_URL}",
+          "TERRAKUBE_PAT_TOKEN": "{env:TERRAKUBE_PAT_TOKEN}"
         }
       }
     }
