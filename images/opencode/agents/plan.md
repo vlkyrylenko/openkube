@@ -1,7 +1,7 @@
 ---
 description: Plans the changes to prepare for implementation.
 mode: primary
-model: commandcode/qwen4-max
+model: commandcode/kimi-k3.1-pro
 temperature: 0.1
 permissions:
   - action: edit
