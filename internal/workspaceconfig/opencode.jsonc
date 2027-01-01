@@ -80,9 +80,9 @@
   },
   "agents": {
     "general": { "model": "commandcode/deepseek-v4.1-flash" },
-    "compaction": { "model": "commandcode/gpt-6-luna" },
-    "summary": { "model": "commandcode/gpt-6-luna" },
-    "title": { "model": "commandcode/gpt-6-luna" },
+    "compaction": { "model": "commandcode/deepseek-v4.1-flash" },
+    "summary": { "model": "commandcode/deepseek-v4.1-flash" },
+    "title": { "model": "commandcode/deepseek-v4.1-flash" },
     "build": { "disabled": true }
   }
 }
