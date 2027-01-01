@@ -1,7 +1,7 @@
 ---
 description: More powerful and expensive models to solve complex problems.
 mode: primary
-model: commandcode/kimi-k2.7-code
+model: commandcode/kimi-k3.1-pro
 temperature: 0.3
 ---
 
