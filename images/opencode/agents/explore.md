@@ -1,7 +1,7 @@
 ---
 description: Explore a given problem without making any changes.
 mode: all
-model: commandcode/glm-5.3-flash
+model: commandcode/deepseek-v4.1-flash
 temperature: 0.2
 permissions:
   - action: edit
